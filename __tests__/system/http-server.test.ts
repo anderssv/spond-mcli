@@ -1,7 +1,12 @@
 import { describe, test, expect, beforeAll, afterAll, jest } from '@jest/globals';
 
-// Mock node-fetch to avoid ES module issues in tests
+// Mock node-fetch to avoid ES module issues in tests. __esModule: true keeps
+// esModuleInterop's default-import resolution from double-wrapping this into
+// a non-callable object — matters here because this file is the first to
+// rely on a default `nodeFetch` import actually being callable (every other
+// test always overrides fetchFn explicitly).
 jest.mock('node-fetch', () => ({
+  __esModule: true,
   default: jest.fn()
 }));
 
@@ -9,6 +14,13 @@ import type { Server } from 'http';
 import { mkdirSync, writeFileSync } from 'fs';
 import { startHttpServer } from '../../src/http-server.js';
 import { getOrCreateTokenWorkspaceDir, resolveResourcePath } from '../../src/workspace-manager.js';
+
+function makeToken(payload: Record<string, unknown>): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS512', typ: 'JWT' })).toString('base64');
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64');
+  const jwt = `${header}.${body}.signature`;
+  return Buffer.from(jwt).toString('base64');
+}
 
 const REAL_LOOKING_TOKEN_A = 'a-fake-but-valid-looking-spond-token-for-isolation-testing-A';
 const REAL_LOOKING_TOKEN_B = 'a-fake-but-valid-looking-spond-token-for-isolation-testing-B';
@@ -89,6 +101,42 @@ describe('HTTP MCP server', () => {
     });
 
     expect(response.status).toBe(401);
+  });
+
+  test('POST /mcp with a Bearer refresh token exchanges it for an access token and serves the request', async () => {
+    const refreshToken = makeToken({ type: 15, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 90 });
+    const fetchMock = (jest.requireMock('node-fetch') as { default: jest.Mock }).default;
+    fetchMock.mockImplementation((async (url: unknown) => {
+      if (String(url).includes('/auth2/login/refresh')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ accessToken: { token: 'mock-data' }, refreshToken: { token: 'rotated-refresh' } })
+        };
+      }
+      throw new Error(`unexpected fetch in test: ${url}`);
+    }) as any);
+
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        authorization: `Bearer ${refreshToken}`
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_groups', arguments: {} }
+      })
+    });
+
+    expect(response.status).toBe(200);
+    const body = await readSseJsonRpcResponse(response);
+    const data = JSON.parse(body.result.content[0].text);
+    expect(Array.isArray(data)).toBe(true);
+    fetchMock.mockReset();
   });
 
   test('POST /mcp with Bearer mock-data lists real tools', async () => {

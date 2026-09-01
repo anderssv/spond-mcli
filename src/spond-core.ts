@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
 import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
@@ -155,6 +155,16 @@ export class SpondCore {
     const posts = await this.spondClient.getPosts(params);
     const groups = await this.spondClient.getGroups();
     return posts.map(post => this.createPostSummary(post, groups));
+  }
+
+  async getChats(maxResults: number = 20) {
+    const chats = await this.spondClient.getChats(maxResults);
+    const groups = await this.spondClient.getGroups();
+    return chats.map(chat => this.createChatSummary(chat, groups));
+  }
+
+  async getChatMessages(chatId: string, maxResults: number = 20) {
+    return this.spondClient.getChatMessages(chatId, maxResults);
   }
 
   async getPostById(postId: string) {
@@ -546,6 +556,53 @@ export class SpondCore {
         }
       },
       {
+        name: 'get_chats',
+        description: 'Get recent Spond chat conversations (group chats and direct messages) with a preview of the last message and an unread flag — separate from get_posts, which covers group announcements/polls/payments, not chat. Use this to answer "any new messages?".',
+        annotations: READ_ONLY,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            maxResults: {
+              type: 'number',
+              description: 'Maximum number of chats to return, most recently active first',
+              default: 20,
+              minimum: 1,
+              maximum: 100
+            },
+            query: {
+              type: 'string',
+              description: 'Optional JMESPath expression to filter/project the result before returning it. Example: "[?unread]" (only chats with unread messages).'
+            }
+          }
+        }
+      },
+      {
+        name: 'get_chat_messages',
+        description: 'Get the message history for one Spond chat conversation (its id comes from get_chats). Returns the most recent messages first.',
+        annotations: READ_ONLY,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            chatId: {
+              type: 'string',
+              description: 'The chat id, from get_chats'
+            },
+            maxResults: {
+              type: 'number',
+              description: 'Maximum number of messages to return',
+              default: 20,
+              minimum: 1,
+              maximum: 100
+            },
+            query: {
+              type: 'string',
+              description: 'Optional JMESPath expression to filter/project the result before returning it. Example: "[?type==\'TEXT\'].text" (just the text of text messages).'
+            }
+          },
+          required: ['chatId']
+        }
+      },
+      {
         name: 'get_post_by_id',
         description: 'Get a specific Spond post by its ID',
         annotations: READ_ONLY,
@@ -905,6 +962,25 @@ export class SpondCore {
           };
         }
 
+        case 'get_chats': {
+          const { query, maxResults = 20 } = params as { query?: string; maxResults?: number };
+          validateMaxResults(params, 'maxResults', 1, 100);
+          return {
+            data: applyQuery(await this.getChats(maxResults), query),
+            type: ToolCallResultType.Success
+          };
+        }
+
+        case 'get_chat_messages': {
+          const { chatId, query, maxResults = 20 } = params as { chatId: string; query?: string; maxResults?: number };
+          requireParams(params, 'chatId');
+          validateMaxResults(params, 'maxResults', 1, 100);
+          return {
+            data: applyQuery(await this.getChatMessages(chatId, maxResults), query),
+            type: ToolCallResultType.Success
+          };
+        }
+
         case 'search_posts': {
           const { searchTerm, maxResults = 50 } = params as {
             searchTerm: string;
@@ -1176,6 +1252,30 @@ export class SpondCore {
     }
     
     return summary;
+  }
+
+  private createChatSummary(chat: SpondChat, groups: SpondGroup[]) {
+    if (!chat) {
+      throw new Error('Chat is undefined or null');
+    }
+
+    const group = chat.groupId ? groups.find(g => g.id === chat.groupId) : undefined;
+
+    return {
+      id: chat.id,
+      type: chat.type,
+      groupId: chat.groupId,
+      groupName: group?.name,
+      participantCount: chat.participants?.length ?? 0,
+      unread: chat.unread,
+      muted: chat.muted,
+      lastMessage: {
+        from: chat.message?.user,
+        text: chat.message?.text,
+        type: chat.message?.type,
+        timestamp: chat.message?.timestamp
+      }
+    };
   }
 
   private createPostSummary(post: SpondPost, groups: SpondGroup[]) {

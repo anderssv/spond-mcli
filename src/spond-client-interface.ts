@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource } from './domain-types.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
 
 export interface ISpondClient {
   getEvents(params?: SpondEventsQueryParams): Promise<SpondEvent[]>;
@@ -26,4 +26,7 @@ export interface ISpondClient {
   extractFileText(resource: FileResource, groupId: string): Promise<string | null>;
   
   getCurrentUserProfileId(): Promise<string | undefined>;
+
+  getChats(maxResults?: number): Promise<SpondChat[]>;
+  getChatMessages(chatId: string, maxResults?: number): Promise<SpondChatMessage[]>;
 }

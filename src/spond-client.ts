@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { ISpondClient } from './spond-client-interface.js';
-import type { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource } from './domain-types.js';
+import type { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
 import { getConverterCommand } from './domain-logic.js';
 import { convertFileToText } from './file-converter.js';
 
@@ -17,6 +17,7 @@ export class SpondClient implements ISpondClient {
   private readonly apiLevel = '2.7.9';
   private readonly token: string;
   private cachedProfileId?: string;
+  private cachedChatSession?: { url: string; auth: string };
   private readonly fetchFn: typeof fetch;
 
   constructor(token: string, fetchFn?: typeof fetch) {
@@ -304,6 +305,79 @@ export class SpondClient implements ISpondClient {
         throw new Error(`Failed to fetch Spond groups: ${error.message}`);
       }
       throw new Error('Failed to fetch Spond groups: Unknown error');
+    }
+  }
+
+  // The chat service is a separate namespace (/chat/v1) from the core API
+  // (/core/v1) with its own short-lived session token — not the account's
+  // access token, but a per-session "Auth" value minted by POSTing to
+  // /core/v1/chat (with the normal Bearer token). Cached for the lifetime
+  // of this client instance since it doesn't appear to expire mid-session.
+  private async getChatSession(): Promise<{ url: string; auth: string }> {
+    if (this.cachedChatSession) {
+      return this.cachedChatSession;
+    }
+
+    const response = await this.fetchFn(`${this.baseUrl}/core/v1/chat`, {
+      method: 'POST',
+      headers: this.getHeaders()
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    }
+
+    this.cachedChatSession = await response.json() as { url: string; auth: string };
+    return this.cachedChatSession;
+  }
+
+  private getChatHeaders(auth: string): Record<string, string> {
+    return { ...this.getHeaders(), 'Auth': auth };
+  }
+
+  async getChats(maxResults = 20): Promise<SpondChat[]> {
+    try {
+      const session = await this.getChatSession();
+      const url = `${session.url}/chats?max=${maxResults}`;
+
+      const response = await this.fetchFn(url, {
+        method: 'GET',
+        headers: this.getChatHeaders(session.auth)
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      }
+
+      return await response.json() as SpondChat[];
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new Error(`Failed to fetch Spond chats: ${error.message}`);
+      }
+      throw new Error('Failed to fetch Spond chats: Unknown error');
+    }
+  }
+
+  async getChatMessages(chatId: string, maxResults = 20): Promise<SpondChatMessage[]> {
+    try {
+      const session = await this.getChatSession();
+      const url = `${session.url}/chats/${encodeURIComponent(chatId)}/messages?count=${maxResults}`;
+
+      const response = await this.fetchFn(url, {
+        method: 'GET',
+        headers: this.getChatHeaders(session.auth)
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      }
+
+      return await response.json() as SpondChatMessage[];
+    } catch (error) {
+      if (error instanceof Error) {
+        throw new Error(`Failed to fetch Spond chat messages: ${error.message}`);
+      }
+      throw new Error('Failed to fetch Spond chat messages: Unknown error');
     }
   }
 

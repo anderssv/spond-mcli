@@ -76,6 +76,17 @@ export function resolveMyMembers(groups: SpondGroup[], myProfileId: string): MyM
 // phoneNumber) is dropped to avoid leaking sensitive data into logs.
 const SAFE_LOGIN_ERROR_FIELDS = ['error', 'errorKey', 'errorCode', 'message'] as const;
 
+export function extractRefreshToken(loginResult: Record<string, unknown>): string | undefined {
+  const refreshToken = loginResult.refreshToken;
+  if (refreshToken && typeof refreshToken === 'object') {
+    const token = (refreshToken as Record<string, unknown>).token;
+    if (typeof token === 'string' && token) {
+      return token;
+    }
+  }
+  return undefined;
+}
+
 export function extractAccessToken(loginResult: Record<string, unknown>): string {
   const accessToken = loginResult.accessToken;
   if (accessToken && typeof accessToken === 'object') {
@@ -96,6 +107,42 @@ export function extractAccessToken(loginResult: Record<string, unknown>): string
     ? JSON.stringify(safeFields)
     : '(no recognised diagnostic fields in response)';
   throw new Error(`Login failed. ${diagnostic}`);
+}
+
+// Spond's own /login/refresh response distinguishes access (type 11) from
+// refresh (type 15) tokens via this JWT payload field — not documented
+// anywhere, reverse-engineered by decoding a real token pair.
+const SPOND_REFRESH_TOKEN_TYPE = 15;
+
+function decodeTokenPayload(token: string): Record<string, unknown> | null {
+  try {
+    const decoded = Buffer.from(token, 'base64').toString('utf-8');
+    const payloadSegment = decoded.split('.')[1];
+    return JSON.parse(Buffer.from(payloadSegment, 'base64').toString('utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+export function getTokenExpiration(token: string): Date | null {
+  const payload = decodeTokenPayload(token);
+  if (!payload || typeof payload.exp !== 'number') {
+    return null;
+  }
+  return new Date(payload.exp * 1000);
+}
+
+export function isTokenExpiringSoon(token: string, bufferMs: number, now: Date): boolean {
+  const expiration = getTokenExpiration(token);
+  if (!expiration) {
+    return false;
+  }
+  return expiration.getTime() - now.getTime() <= bufferMs;
+}
+
+export function isRefreshToken(token: string): boolean {
+  const payload = decodeTokenPayload(token);
+  return payload?.type === SPOND_REFRESH_TOKEN_TYPE;
 }
 
 export enum AttendanceStatus {

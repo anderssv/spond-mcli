@@ -4,10 +4,21 @@ import { SpondMcpServer } from './mcp-server.js';
 import { extractBearerToken } from './http-auth.js';
 import { buildSpondClient } from './client-factory.js';
 import { validateSpondToken } from './token-config.js';
+import { isRefreshToken } from './domain-logic.js';
+import { AccessTokenCache } from './access-token-cache.js';
 import { getOrCreateTokenWorkspaceDir, sweepStaleWorkspaces, getWorkspaceRoot, WORKSPACE_TTL_ENV } from './workspace-manager.js';
 
 const SWEEP_INTERVAL_MS = 1000 * 60 * 60;
 const DEFAULT_TTL_MS = 1000 * 60 * 60 * 24;
+
+// Shared across requests for the life of the process: an incoming Bearer
+// value that turns out to be a refresh token (type 15, see isRefreshToken)
+// gets its exchanged access token cached here, keyed by a hash of the
+// refresh token itself — so a client can hold one stable, long-lived
+// refresh token in its Authorization header forever instead of needing to
+// rotate it, and this process transparently keeps the underlying access
+// token fresh.
+const accessTokenCache = new AccessTokenCache();
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -15,22 +26,34 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const token = extractBearerToken(req.headers['authorization']);
-  if (!token) {
+  const bearerToken = extractBearerToken(req.headers['authorization']);
+  if (!bearerToken) {
     sendJson(res, 401, {
-      error: 'Missing Authorization: Bearer <token> header. Run "spond-mcli login" locally to obtain a token, then set that value in your MCP client\'s config.'
+      error: 'Missing Authorization: Bearer <token> header. Run "spond-mcli login" locally, then set the refresh token from ~/.config/spond/refresh-token as that header value in your MCP client\'s config (it self-refreshes; an access token also works but expires without self-healing).'
     });
     return;
   }
 
-  const validation = validateSpondToken(token);
+  const validation = validateSpondToken(bearerToken);
   if (!validation.isValid) {
     sendJson(res, 401, { error: `Invalid token: ${validation.error}` });
     return;
   }
 
+  let token: string;
+  if (isRefreshToken(bearerToken)) {
+    try {
+      token = await accessTokenCache.getAccessToken(bearerToken);
+    } catch (error) {
+      sendJson(res, 401, { error: `Failed to exchange refresh token: ${(error as Error).message}` });
+      return;
+    }
+  } else {
+    token = bearerToken;
+  }
+
   const client = buildSpondClient(token);
-  const workspaceDir = await getOrCreateTokenWorkspaceDir(token);
+  const workspaceDir = await getOrCreateTokenWorkspaceDir(bearerToken);
   const mcpServer = new SpondMcpServer(client, workspaceDir);
   // Stateless mode: each request gets its own transport/server pair, scoped
   // to the token in that request's Authorization header. No session state is

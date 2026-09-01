@@ -47,7 +47,7 @@ The project uses hexagonal architecture with clear separation:
 
 ## MCP Tools
 
-The server provides 20 tools:
+The server provides 21 tools:
 
 ### Search Tools
 - `search_all` - Search across everything at once: events, plain posts, polls, and payment requests. Results are tagged `kind: "event"|"post"`. Prefer this over the narrower search tools below unless you specifically only want one type.
@@ -67,6 +67,10 @@ The server provides 20 tools:
 - `get_post_by_id` - Get specific post by ID
 - `search_posts` - Search posts by keyword (PLAIN posts only by default)
 - `get_posts_by_group` - Get posts from specific group
+
+### Chat Tools
+- `get_chats` - Get recent chat conversations (group chats and direct messages, Spond's separate "Messages" feature — distinct from posts/events) with a last-message preview and unread flag
+- `get_chat_messages` - Get the message history for one chat conversation by chatId (from `get_chats`)
 
 ### Group Tools
 - `get_groups` - Get all groups the user is member of

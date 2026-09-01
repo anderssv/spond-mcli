@@ -1,4 +1,4 @@
-import { SpondEvent, SpondPost, SpondGroup } from './domain-types.js';
+import { SpondEvent, SpondPost, SpondGroup, SpondChat } from './domain-types.js';
 import { getRelativeTimeISO } from './test-time.js';
 
 // Generate mock events with dynamic timestamps
@@ -345,3 +345,40 @@ export const MOCK_GROUPS: SpondGroup[] = [
 export function getMockGroups(): SpondGroup[] {
   return MOCK_GROUPS;
 }
+
+export const MOCK_CHATS: SpondChat[] = [
+  {
+    id: 'CHAT_GAMING_CENTER',
+    type: 'GROUP',
+    groupId: 'GROUP_GAMING_CENTER',
+    community: { type: 'GROUP', id: 'GROUP_GAMING_CENTER' },
+    participants: ['OWNER_003', 'OWNER_EXAMPLE_001'],
+    newestTimestamp: '2024-06-16T10:00:00.000Z',
+    unread: true,
+    muted: false,
+    message: {
+      chatId: 'CHAT_GAMING_CENTER',
+      msgNum: 4,
+      user: 'OWNER_003',
+      text: 'See you all at the next session!',
+      type: 'TEXT',
+      timestamp: '2024-06-16T10:00:00.000Z'
+    }
+  },
+  {
+    id: 'CHAT_MUSIC',
+    type: 'DM',
+    participants: ['OWNER_EXAMPLE_001', 'OWNER_003'],
+    newestTimestamp: '2024-06-14T08:30:00.000Z',
+    unread: false,
+    muted: false,
+    message: {
+      chatId: 'CHAT_MUSIC',
+      msgNum: 2,
+      user: 'OWNER_EXAMPLE_001',
+      text: 'Thanks for the update!',
+      type: 'TEXT',
+      timestamp: '2024-06-14T08:30:00.000Z'
+    }
+  }
+];

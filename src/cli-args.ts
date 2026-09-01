@@ -13,6 +13,8 @@ export type CliCommand =
   | { command: 'getPostById'; postId: string }
   | { command: 'searchPosts'; searchTerm: string; maxResults?: number }
   | { command: 'getPostsByGroup'; groupName: string; maxResults?: number }
+  | { command: 'getChats'; maxResults?: number }
+  | { command: 'getChatMessages'; chatId: string; maxResults?: number }
   | { command: 'getGroups' }
   | { command: 'getGroupFiles'; groupId: string }
   | { command: 'getGroupFile'; fileUrl: string; groupId: string; filePath: string }
@@ -23,6 +25,7 @@ export type CliCommand =
   | { command: 'convertDocxToText'; inputPath: string; outputPath: string }
   | { command: 'convertXlsxToText'; inputPath: string; outputPath: string }
   | { command: 'login'; browser: boolean; username?: string; passwordFile?: string }
+  | { command: 'refresh' }
   | { command: 'agentHelp' }
   | { command: 'mcp'; http: boolean; port?: number }
   | { command: 'myMembers' };
@@ -42,6 +45,8 @@ Usage:
   spond-mcli post <postId>
   spond-mcli search-posts <searchTerm> [--max <n>]
   spond-mcli posts-by-group <groupName> [--max <n>]
+  spond-mcli chats [--max <n>]
+  spond-mcli chat-messages <chatId> [--max <n>]
   spond-mcli groups
   spond-mcli group-files <groupId>
   spond-mcli group-file <fileUrl> <groupId> <filePath>
@@ -53,6 +58,7 @@ Usage:
   spond-mcli docx-to-text <inputPath> <outputPath>
   spond-mcli xlsx-to-text <inputPath> <outputPath>
   spond-mcli login [--browser] [--username <email>] [--password-file <path>]
+  spond-mcli refresh
   spond-mcli mcp [--http] [--port <n>]
   spond-mcli --agent-help
 
@@ -75,6 +81,12 @@ Search:
   (requires pdftotext/docx2txt) — this is much slower since every
   candidate file gets downloaded and converted, so it's opt-in.
 
+  None of the above cover Spond's separate Chat feature (group chats and
+  direct messages, in the app's "Messages" tab) — 'spond-mcli chats'
+  lists recent conversations with a last-message preview and unread
+  flag, and 'spond-mcli chat-messages <chatId>' gets one conversation's
+  message history.
+
 MCP Server:
   Run 'spond-mcli mcp' to start the MCP server over stdio. This is the
   preferred way to launch it — point your MCP client's command at
@@ -86,10 +98,20 @@ MCP Server:
   The stdio and file-based auth (SPOND_TOKEN / ~/.config/spond/token)
   don't apply in HTTP mode: each request must carry its own token in an
   'Authorization: Bearer <token>' header, since a remote server can't
-  read your local token file. Sequence: (1) run 'spond-mcli login'
-  locally to obtain the token, (2) put that token in the Authorization
-  header field of your MCP client's config for the remote endpoint
-  (e.g. https://your-deployment/mcp).
+  read your local token file.
+
+  Put your refresh token there (~/.config/spond/refresh-token, saved by
+  'spond-mcli login') rather than the access token — the server detects
+  it's a refresh token and transparently exchanges/caches a short-lived
+  access token behind it per request, so the connection keeps working
+  for the refresh token's much longer lifetime (~3 months) without you
+  ever needing to update the header. An access token also still works
+  (for compatibility) but stops working once it expires, since a client
+  can't rotate its own Authorization header value mid-connection.
+  Sequence: (1) run 'spond-mcli login' locally, (2) put the refresh
+  token from ~/.config/spond/refresh-token in the Authorization header
+  field of your MCP client's config for the remote endpoint (e.g.
+  https://your-deployment/mcp).
 
 Login:
   'spond-mcli login' authenticates with your Spond email and password
@@ -102,6 +124,15 @@ Login:
   login (e.g. scripting, or a terminal that can't handle password
   prompts) — reads the password from a file instead of a prompt or
   SPOND_PASSWORD, so it never touches shell history or process args.
+
+  Every command that reads the token file (not SPOND_TOKEN) already
+  refreshes it automatically shortly before it expires, using the
+  refresh token saved by 'spond-mcli login' — you normally never need
+  to think about this. 'spond-mcli refresh' is there for manually
+  forcing that exchange (at ~/.config/spond/refresh-token) without
+  needing your password again, e.g. if the refresh token itself
+  expired (after ~3 months) and you want a clear error before running
+  a real command, or you're scripting outside the normal command flow.
 
 Options:
   --browser                  Log in via a browser window instead of email/password
@@ -254,6 +285,21 @@ export function parseArgs(argv: string[]): CliCommand | null {
     };
   }
 
+  if (args['chats']) {
+    return {
+      command: 'getChats',
+      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
+    };
+  }
+
+  if (args['chat-messages']) {
+    return {
+      command: 'getChatMessages',
+      chatId: args['<chatId>'] as string,
+      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
+    };
+  }
+
   if (args['groups']) {
     return { command: 'getGroups' };
   }
@@ -327,6 +373,10 @@ export function parseArgs(argv: string[]): CliCommand | null {
       username: (args['--username'] as string | null) ?? undefined,
       passwordFile: (args['--password-file'] as string | null) ?? undefined
     };
+  }
+
+  if (args['refresh']) {
+    return { command: 'refresh' };
   }
 
   if (args['--agent-help']) {

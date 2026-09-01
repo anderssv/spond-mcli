@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 
 import { spawn } from 'child_process';
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { parseArgs, isHelpFlag, USAGE, CliCommand } from './cli-args.js';
 import { SpondCore, CoreError } from './spond-core.js';
 import { REGISTRATION_STATUS_EXPLANATION } from './domain-types.js';
-import { getTokenWithFileFallback } from './token-config.js';
+import { getTokenWithFileFallback, DEFAULT_REFRESH_TOKEN_FILE } from './token-config.js';
 import { buildSpondClient } from './client-factory.js';
-import { performBrowserLogin, performPasswordLogin } from './login.js';
+import { performBrowserLogin, performPasswordLogin, performTokenRefresh, ensureTokenFileFresh } from './login.js';
 import { promptText, promptPassword } from './prompt.js';
 import { readMembersCache, writeMembersCache, membersEqual, isCacheFresh, DEFAULT_MEMBERS_CACHE_FILE } from './members-cache.js';
 
@@ -24,6 +24,11 @@ Auth: reads SPOND_TOKEN, falling back to the token file at
 email/password (from SPOND_USERNAME/SPOND_PASSWORD, or an interactive
 prompt), or 'spond-mcli login --browser' for 2FA accounts. Set
 SPOND_TOKEN="mock-data" for mock data instead.
+The token file is refreshed automatically before it expires (using the
+refresh token saved by 'spond-mcli login'), so you shouldn't normally
+see a token-expired error. If you do (e.g. the refresh token itself
+expired after ~3 months), run 'spond-mcli refresh', or 'spond-mcli
+login' again if that also fails.
 
 Search: spond-mcli search <term> searches everything at once — events,
 plain posts, polls, and payment requests — tagging each result with
@@ -35,6 +40,12 @@ spond-mcli search-files <term> [--group <name>] [--content]
 Matches filenames across all your groups by default. Add --content to
 also download and text-search inside PDF/DOCX files — slower, opt-in,
 requires pdftotext/docx2txt.
+
+Chats/messages are also separate (not covered by search or search-files
+— they're Spond's own "Messages" feature, group chats and DMs, distinct
+from posts): spond-mcli chats [--max <n>] lists recent conversations
+with a last-message preview and unread flag; spond-mcli chat-messages
+<chatId> [--max <n>] gets one conversation's message history.
 
 Accept/decline an event:
   1. spond-mcli upcoming
@@ -51,7 +62,7 @@ MCP server: run 'spond-mcli mcp' to start it over stdio.
 Run 'spond-mcli --help' for the full command and flag reference.
 `;
 
-type ApiCommand = Exclude<CliCommand, { command: 'login' } | { command: 'agentHelp' } | { command: 'mcp' } | { command: 'myMembers' }>;
+type ApiCommand = Exclude<CliCommand, { command: 'login' } | { command: 'refresh' } | { command: 'agentHelp' } | { command: 'mcp' } | { command: 'myMembers' }>;
 
 async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data: unknown; notFound?: boolean }> {
   switch (cmd.command) {
@@ -81,6 +92,10 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
       return { data: await core.searchPosts(cmd.searchTerm, cmd.maxResults) };
     case 'getPostsByGroup':
       return { data: await core.getPostsByGroup(cmd.groupName, cmd.maxResults) };
+    case 'getChats':
+      return { data: await core.getChats(cmd.maxResults) };
+    case 'getChatMessages':
+      return { data: await core.getChatMessages(cmd.chatId, cmd.maxResults) };
     case 'getGroups':
       return { data: await core.getGroups() };
     case 'getGroupFiles':
@@ -157,6 +172,21 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (parsed.command === 'refresh') {
+    try {
+      if (!existsSync(DEFAULT_REFRESH_TOKEN_FILE)) {
+        throw new Error(`No refresh token found at ${DEFAULT_REFRESH_TOKEN_FILE}. Run 'spond-mcli login' first.`);
+      }
+      const refreshToken = readFileSync(DEFAULT_REFRESH_TOKEN_FILE, 'utf-8').trim();
+      await performTokenRefresh(refreshToken);
+    } catch (error) {
+      console.error(`Refresh failed: ${(error as Error).message}`);
+      process.exit(1);
+    }
+    return;
+  }
+
+  await ensureTokenFileFresh();
   const config = getTokenWithFileFallback();
   const client = buildSpondClient(config.token, config.fetchFn);
 

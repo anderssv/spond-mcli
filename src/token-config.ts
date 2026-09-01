@@ -203,6 +203,7 @@ export function createMockTokenConfig(): TokenConfig {
 }
 
 export const DEFAULT_TOKEN_FILE = join(homedir(), '.config', 'spond', 'token');
+export const DEFAULT_REFRESH_TOKEN_FILE = join(homedir(), '.config', 'spond', 'refresh-token');
 
 export function getTokenWithFileFallback(tokenFilePath: string = DEFAULT_TOKEN_FILE): TokenConfig {
   try {

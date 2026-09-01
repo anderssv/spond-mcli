@@ -22,7 +22,7 @@ describe('SpondCore Independent Unit Tests', () => {
     test('should return all expected tool definitions', () => {
       const tools = core.getToolDefinitions();
       
-      expect(tools).toHaveLength(17);
+      expect(tools).toHaveLength(19);
       expect(tools.map(t => t.name)).toContain('get_events');
       expect(tools.map(t => t.name)).toContain('get_upcoming_events');
       expect(tools.map(t => t.name)).toContain('search_events');
@@ -32,6 +32,8 @@ describe('SpondCore Independent Unit Tests', () => {
       expect(tools.map(t => t.name)).toContain('get_my_members');
       expect(tools.map(t => t.name)).toContain('accept_event');
       expect(tools.map(t => t.name)).toContain('decline_event');
+      expect(tools.map(t => t.name)).toContain('get_chats');
+      expect(tools.map(t => t.name)).toContain('get_chat_messages');
       expect(tools.map(t => t.name)).not.toContain('get_attachment');
       expect(tools.map(t => t.name)).not.toContain('get_group_file');
       expect(tools.map(t => t.name)).not.toContain('convert_pdf_to_text');

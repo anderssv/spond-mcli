@@ -207,14 +207,22 @@ in HTTP mode — a remote server can't read your local token file, so each
 request must carry its own token in an `Authorization: Bearer <token>` header
 instead. Sequence:
 
-1. Run `spond-mcli login` locally to obtain the token (saved to
-   `~/.config/spond/token`).
-2. Put that token in the `Authorization: Bearer <token>` header field of your
-   MCP client's config for the remote endpoint, e.g.:
+1. Run `spond-mcli login` locally (saves both `~/.config/spond/token`, the
+   short-lived access token, and `~/.config/spond/refresh-token`, a
+   long-lived ~3-month refresh token).
+2. Put the **refresh token** in the `Authorization: Bearer <token>` header
+   field of your MCP client's config for the remote endpoint, e.g.:
    ```bash
    claude mcp add --transport http spond https://your-deployment/mcp \
-     --header "Authorization: Bearer $(cat ~/.config/spond/token)"
+     --header "Authorization: Bearer $(cat ~/.config/spond/refresh-token)"
    ```
+   The server detects it's a refresh token and transparently exchanges and
+   caches a short-lived access token behind it per request — the connection
+   keeps working for the refresh token's full ~3-month lifetime with nothing
+   to update on your end. Using the access token directly still works too
+   (for compatibility) but stops working once it expires — a client can't
+   rotate its own `Authorization` header mid-connection, so there's no way
+   for the server to self-heal an access-token-only session.
 
 A `Dockerfile` is included at the repo root for containerized deployment
 (builds the project and runs `node dist/cli.js mcp --http`); any host that can
@@ -223,9 +231,10 @@ in the image is platform-specific).
 
 ## Available Tools
 
-The MCP server provides comprehensive tools for accessing Spond data,
-including document conversion capabilities for PDF, DOCX, and XLSX files,
-and a unified search across events, posts, and files.
+The MCP server provides comprehensive tools for accessing Spond data —
+events, posts, group chats/direct messages, and files — including
+document conversion capabilities for PDF, DOCX, and XLSX files, and a
+unified search across events, posts, and files.
 For detailed information about all available tools and their parameters,
 see the tool definitions in [src/spond-core.ts](src/spond-core.ts).
 

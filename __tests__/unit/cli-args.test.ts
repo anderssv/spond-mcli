@@ -199,6 +199,31 @@ describe('CLI argument parsing', () => {
     expect(result).toEqual({ command: 'getPostsByGroup', groupName: 'Team B' });
   });
 
+  // Chat commands
+  it('"chats" maps to getChats', () => {
+    const result = parseArgs(['chats']);
+
+    expect(result).toEqual({ command: 'getChats' });
+  });
+
+  it('"chats --max <n>" maps to getChats with maxResults', () => {
+    const result = parseArgs(['chats', '--max', '10']);
+
+    expect(result).toEqual({ command: 'getChats', maxResults: 10 });
+  });
+
+  it('"chat-messages <chatId>" maps to getChatMessages with chatId', () => {
+    const result = parseArgs(['chat-messages', 'chat-123']);
+
+    expect(result).toEqual({ command: 'getChatMessages', chatId: 'chat-123' });
+  });
+
+  it('"chat-messages <chatId> --max <n>" maps to getChatMessages with maxResults', () => {
+    const result = parseArgs(['chat-messages', 'chat-123', '--max', '5']);
+
+    expect(result).toEqual({ command: 'getChatMessages', chatId: 'chat-123', maxResults: 5 });
+  });
+
   // Group commands
   it('"groups" maps to getGroups', () => {
     const result = parseArgs(['groups']);
@@ -303,6 +328,13 @@ describe('CLI argument parsing', () => {
     const result = parseArgs(['login', '--username', 'anders@f12.no', '--password-file', 'spondpw.txt']);
 
     expect(result).toEqual({ command: 'login', browser: false, username: 'anders@f12.no', passwordFile: 'spondpw.txt' });
+  });
+
+  // Refresh command
+  it('"refresh" maps to refresh command', () => {
+    const result = parseArgs(['refresh']);
+
+    expect(result).toEqual({ command: 'refresh' });
   });
 
   // Agent help command

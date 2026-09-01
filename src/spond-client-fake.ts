@@ -1,13 +1,15 @@
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
 import { ISpondClient } from './spond-client-interface.js';
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup } from './domain-types.js';
-import { MOCK_EVENTS, MOCK_POSTS, getMockGroups } from './mock-data.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, SpondChatMessage } from './domain-types.js';
+import { MOCK_EVENTS, MOCK_POSTS, MOCK_CHATS, getMockGroups } from './mock-data.js';
 
 export class SpondClientFake implements ISpondClient {
   private events: SpondEvent[] = [];
   private posts: SpondPost[] = [];
   private groups: SpondGroup[] = [];
+  private chats: SpondChat[] = [];
+  private chatMessages = new Map<string, SpondChatMessage[]>();
   private shouldFailNextCall = false;
   private nextErrorMessage = 'Network error';
   private readonly userProfileId: string | undefined;
@@ -26,6 +28,7 @@ export class SpondClientFake implements ISpondClient {
     fake.events = [...MOCK_EVENTS];
     fake.posts = [...MOCK_POSTS];
     fake.groups = [...getMockGroups()];
+    fake.chats = [...MOCK_CHATS];
     return fake;
   }
 
@@ -46,6 +49,14 @@ export class SpondClientFake implements ISpondClient {
 
   addPost(post: SpondPost): void {
     this.posts.push(post);
+  }
+
+  addChat(chat: SpondChat): void {
+    this.chats.push(chat);
+  }
+
+  setChatMessages(chatId: string, messages: SpondChatMessage[]): void {
+    this.chatMessages.set(chatId, messages);
   }
 
   clearAllData(): void {
@@ -241,6 +252,16 @@ export class SpondClientFake implements ISpondClient {
   async getGroups(): Promise<SpondGroup[]> {
     this.throwIfShouldFail();
     return [...this.groups];
+  }
+
+  async getChats(maxResults: number = 20): Promise<SpondChat[]> {
+    this.throwIfShouldFail();
+    return this.chats.slice(0, maxResults);
+  }
+
+  async getChatMessages(chatId: string, maxResults: number = 20): Promise<SpondChatMessage[]> {
+    this.throwIfShouldFail();
+    return (this.chatMessages.get(chatId) ?? []).slice(0, maxResults);
   }
 
   async sendEventResponse(_eventId: string, _memberId: string, _accepted: boolean): Promise<void> {

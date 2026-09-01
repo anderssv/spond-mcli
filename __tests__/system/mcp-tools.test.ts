@@ -563,6 +563,46 @@ describe('MCP Tool Capabilities for Users', () => {
     });
   });
 
+  describe('Chat Tools', () => {
+    test('should retrieve chats with a last-message preview and unread flag', async () => {
+      const result = await core.processToolCall('get_chats', {});
+
+      expect(result.type).toBe(ToolCallResultType.Success);
+      expect(Array.isArray(result.data)).toBe(true);
+      expect(result.data.length).toBeGreaterThan(0);
+      expect(result.data[0]).toHaveProperty('id');
+      expect(result.data[0]).toHaveProperty('unread');
+      expect(result.data[0]).toHaveProperty('lastMessage');
+    });
+
+    test('should filter get_chats results with a JMESPath query', async () => {
+      const result = await core.processToolCall('get_chats', { query: '[?unread]' });
+
+      expect(result.type).toBe(ToolCallResultType.Success);
+      expect(result.data.every((c: any) => c.unread)).toBe(true);
+    });
+
+    test('should retrieve messages for a chat', async () => {
+      const client = SpondClientFake.withMockData();
+      client.setChatMessages('CHAT_GAMING_CENTER', [
+        { chatId: 'CHAT_GAMING_CENTER', msgNum: 1, user: 'user1', text: 'Hi', type: 'TEXT', timestamp: '2026-01-01T00:00:00Z' }
+      ]);
+      const chatCore = new SpondCore(client);
+
+      const result = await chatCore.processToolCall('get_chat_messages', { chatId: 'CHAT_GAMING_CENTER' });
+
+      expect(result.type).toBe(ToolCallResultType.Success);
+      expect(result.data).toHaveLength(1);
+      expect(result.data[0].text).toBe('Hi');
+    });
+
+    test('should require chatId for get_chat_messages', async () => {
+      await expect(
+        core.processToolCall('get_chat_messages', {})
+      ).rejects.toThrow('chatId is required');
+    });
+  });
+
   describe('File Tools', () => {
     test('should fetch a file and return a resourceId (attachment URL)', async () => {
       const result = await core.processToolCall('get_file', {

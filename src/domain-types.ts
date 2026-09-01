@@ -250,6 +250,28 @@ export interface SpondPost {
   }>;
 }
 
+export interface SpondChatMessage {
+  chatId: string;
+  msgNum: number;
+  user: string;
+  text?: string;
+  type: string;
+  timestamp: string;
+  reactions?: Record<string, unknown>;
+}
+
+export interface SpondChat {
+  id: string;
+  type: string;
+  groupId?: string;
+  community?: { type: string; id: string };
+  participants: string[];
+  newestTimestamp: string;
+  unread: boolean;
+  muted: boolean;
+  message: SpondChatMessage;
+}
+
 export interface SpondPostsQueryParams {
   type?: 'PLAIN' | 'POLL' | 'PAYMENT';
   includeComments?: boolean;

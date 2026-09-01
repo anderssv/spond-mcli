@@ -5,7 +5,7 @@ jest.mock('node-fetch', () => ({
   default: jest.fn()
 }));
 
-import { extractTokenFromLocalStorage, pollForToken } from '../../src/login.js';
+import { extractTokenFromLocalStorage, pollForToken, readRefreshTokenFromPage } from '../../src/login.js';
 
 describe('extractTokenFromLocalStorage', () => {
   it('returns null when localStorage value is null', () => {
@@ -49,5 +49,31 @@ describe('pollForToken', () => {
     const page = { evaluate: async () => null };
 
     await expect(pollForToken(page, 1, 5)).rejects.toThrow('Login timed out');
+  });
+});
+
+describe('readRefreshTokenFromPage', () => {
+  it('returns the refreshToken value from the page localStorage', async () => {
+    const page = { evaluate: async () => 'the-refresh-token' };
+
+    const result = await readRefreshTokenFromPage(page);
+
+    expect(result).toBe('the-refresh-token');
+  });
+
+  it('returns null when refreshToken is not present', async () => {
+    const page = { evaluate: async () => null };
+
+    const result = await readRefreshTokenFromPage(page);
+
+    expect(result).toBeNull();
+  });
+
+  it('returns null when page.evaluate throws (e.g. execution context destroyed)', async () => {
+    const page = { evaluate: async () => { throw new Error('Execution context was destroyed'); } };
+
+    const result = await readRefreshTokenFromPage(page);
+
+    expect(result).toBeNull();
   });
 });
