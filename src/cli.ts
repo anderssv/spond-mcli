@@ -30,6 +30,13 @@ see a token-expired error. If you do (e.g. the refresh token itself
 expired after ~3 months), run 'spond-mcli refresh', or 'spond-mcli
 login' again if that also fails.
 
+What's new: spond-mcli latest [--max <n>] is one unified timeline of the
+newest events, posts, and chats, sorted newest first and tagged with
+kind. Chats collapse to one entry per conversation; --full-chats
+expands recent conversations into individual messages. Prefer this for
+"anything new?" sweeps — it can't miss chat-only messages the way a
+posts-only check does.
+
 Search: spond-mcli search <term> searches everything at once — events,
 plain posts, polls, and payment requests — tagging each result with
 kind ("event" or "post"). Prefer it over search-events/search-posts
@@ -78,6 +85,8 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
       return { data: await core.searchEvents(cmd.searchTerm, cmd.maxResults) };
     case 'searchAll':
       return { data: await core.searchAll(cmd.searchTerm, cmd.maxResults) };
+    case 'getLatest':
+      return { data: await core.getLatest(cmd.maxResults, { collapseChats: !cmd.fullChats }) };
     case 'searchFiles':
       return { data: await core.searchFiles(cmd.searchTerm, { groupName: cmd.groupName, content: cmd.content }, cmd.maxResults) };
     case 'getEventsByGroup':

@@ -7,6 +7,7 @@ export type CliCommand =
   | { command: 'getUpcomingEvents'; maxResults?: number }
   | { command: 'searchEvents'; searchTerm: string; maxResults?: number }
   | { command: 'searchAll'; searchTerm: string; maxResults?: number }
+  | { command: 'getLatest'; maxResults?: number; fullChats: boolean }
   | { command: 'searchFiles'; searchTerm: string; groupName?: string; content: boolean; maxResults?: number }
   | { command: 'getEventsByGroup'; groupName: string; maxResults?: number }
   | { command: 'getPosts'; params: SpondPostsQueryParams }
@@ -34,6 +35,7 @@ const USAGE = `\
 Spond CLI - Command line interface for the Spond API.
 
 Usage:
+  spond-mcli latest [--max <n>] [--full-chats]
   spond-mcli search <searchTerm> [--max <n>]
   spond-mcli search-files <searchTerm> [--group <groupName>] [--content] [--max <n>]
   spond-mcli events [--max <n>] [--include-comments] [--include-hidden] [--order <order>] [--group-id <id>] [--min-end-timestamp <ts>] [--max-end-timestamp <ts>]
@@ -65,6 +67,15 @@ Usage:
 For AI agents:
   If you are an AI agent using this CLI, run 'spond-mcli --agent-help' for a
   condensed usage guide (auth, output format, accept/decline workflow).
+
+Latest:
+  'spond-mcli latest' is one unified timeline: the newest items across
+  events, posts (incl. polls and payment requests), and chats, merged
+  and sorted newest first, each tagged with kind ("event", "post",
+  "chat"). Chats are collapsed to one entry per conversation (its last
+  message); add --full-chats to expand recent conversations into
+  individual messages (kind "chat-message") — only chats that can reach
+  the top --max window are fetched, so it stays cheap.
 
 Search:
   'spond-mcli search <term>' is the recommended way to search — it looks
@@ -228,6 +239,14 @@ export function parseArgs(argv: string[]): CliCommand | null {
       searchTerm: args['<searchTerm>'] as string,
       groupName: (args['--group'] as string | null) ?? undefined,
       content: !!args['--content'],
+      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
+    };
+  }
+
+  if (args['latest']) {
+    return {
+      command: 'getLatest',
+      fullChats: !!args['--full-chats'],
       ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
     };
   }

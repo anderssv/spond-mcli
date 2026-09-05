@@ -209,6 +209,99 @@ export class SpondCore {
       .slice(0, maxResults);
   }
 
+  async getLatest(
+    maxResults: number = 50,
+    options: { collapseChats?: boolean } = {}
+  ): Promise<Array<Record<string, unknown> & { kind: 'event' | 'post' | 'chat' | 'chat-message' }>> {
+    const collapseChats = options.collapseChats ?? true;
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const [pastEvents, upcomingEvents, posts, chats, userProfileId, groups] = await Promise.all([
+      this.spondClient.getEvents({ max: maxResults, order: 'desc', maxEndTimestamp: nowIso }),
+      this.spondClient.getEvents({ max: maxResults, order: 'asc', minEndTimestamp: nowIso }),
+      this.spondClient.getPosts({ max: maxResults }),
+      this.spondClient.getChats(maxResults),
+      this.resolveUserProfileId(),
+      this.spondClient.getGroups()
+    ]);
+
+    const timeOf = (item: { timelineTimestamp?: string }) =>
+      new Date(item.timelineTimestamp ?? 0).getTime();
+
+    // An event enters the timeline when its invite went out (falling back to
+    // when it takes place) — sorting on startTime alone floods the feed with
+    // far-future recurring trainings. Entries dated in the future (scheduled
+    // invites, distant events) aren't "new" yet and are dropped.
+    const seenEventIds = new Set<string>();
+    const eventItems = [...pastEvents, ...upcomingEvents]
+      .filter(event => {
+        if (seenEventIds.has(event.id)) return false;
+        seenEventIds.add(event.id);
+        return true;
+      })
+      .map(event => ({
+        kind: 'event' as const,
+        timelineTimestamp: event.inviteTime ?? event.startTimestamp,
+        ...this.createEventSummary(event, userProfileId)
+      }))
+      .filter(item => item.timelineTimestamp && timeOf(item) <= nowMs);
+    const postItems = posts.map(post => ({
+      kind: 'post' as const,
+      timelineTimestamp: post.timestamp,
+      ...this.createPostSummary(post, groups)
+    }));
+    const chatItems = chats
+      .map(chat => {
+        const summary = this.createChatSummary(chat, groups);
+        return {
+          kind: 'chat' as const,
+          timelineTimestamp: summary.lastMessage.timestamp,
+          chatId: summary.id,
+          chatType: summary.type,
+          groupName: summary.groupName,
+          unread: summary.unread,
+          from: summary.lastMessage.from,
+          text: summary.lastMessage.text,
+          timestamp: summary.lastMessage.timestamp
+        };
+      })
+      .filter(item => item.timelineTimestamp);
+
+    const merged = [...eventItems, ...postItems, ...chatItems]
+      .sort((a, b) => timeOf(b) - timeOf(a));
+    if (collapseChats) {
+      return merged.slice(0, maxResults);
+    }
+
+    // Full firehose: expand chats into individual messages — but only chats
+    // whose lastMessage is inside the current top-maxResults window. A chat's
+    // lastMessage is by definition its newest, so anything older than the
+    // cutoff cannot contribute, and expansion only pushes the cutoff inward,
+    // so a single pass is enough.
+    const top = merged.slice(0, maxResults);
+    const cutoff = top.length === maxResults ? timeOf(top[top.length - 1]) : 0;
+    const recentChats = chatItems.filter(item => timeOf(item) >= cutoff);
+    const expansions = await Promise.all(recentChats.map(async item => {
+      const messages = await this.spondClient.getChatMessages(item.chatId, maxResults);
+      return messages
+        .filter(msg => new Date(msg.timestamp).getTime() >= cutoff)
+        .map(msg => ({
+          kind: 'chat-message' as const,
+          timelineTimestamp: msg.timestamp,
+          chatId: item.chatId,
+          groupName: item.groupName,
+          from: msg.user,
+          text: msg.text,
+          type: msg.type,
+          timestamp: msg.timestamp
+        }));
+    }));
+
+    return [...merged.filter(item => item.kind !== 'chat'), ...expansions.flat()]
+      .sort((a, b) => timeOf(b) - timeOf(a))
+      .slice(0, maxResults);
+  }
+
   async getPostsByGroup(groupName: string, maxResults: number = 50) {
     const posts = await this.spondClient.getPostsByGroup(groupName, maxResults);
     const groups = await this.spondClient.getGroups();
@@ -640,6 +733,32 @@ export class SpondCore {
         }
       },
       {
+        name: 'get_latest',
+        description: 'One unified timeline: the newest items across events, posts (incl. polls and payment requests), and chats, merged and sorted newest first, each tagged with kind ("event", "post", "chat"). Chats collapse to one entry per conversation (its last message); set fullChats=true to expand recent conversations into individual messages (kind "chat-message"). Prefer this for "anything new?" sweeps — a posts-only check misses chat-only messages.',
+        annotations: READ_ONLY,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            maxResults: {
+              type: 'number',
+              description: 'Maximum number of combined timeline items to return',
+              default: 50,
+              minimum: 1,
+              maximum: 100
+            },
+            fullChats: {
+              type: 'boolean',
+              description: 'Expand recent chats into individual messages instead of one collapsed entry per conversation',
+              default: false
+            },
+            query: {
+              type: 'string',
+              description: 'Optional JMESPath expression to filter/project the timeline before returning it. Example: "[?kind==\'chat\']" (only chat activity).'
+            }
+          }
+        }
+      },
+      {
         name: 'search_all',
         description: 'Search across everything at once — events, plain posts, polls, and payment requests — by keyword. Each result is tagged with kind ("event" or "post") so you can tell them apart.',
         annotations: READ_ONLY,
@@ -992,6 +1111,24 @@ export class SpondCore {
           return {
             data: await this.searchPosts(searchTerm, maxResults),
             type: ToolCallResultType.Success
+          };
+        }
+
+        case 'get_latest': {
+          const { maxResults = 50, fullChats = false, query } = params as {
+            maxResults?: number;
+            fullChats?: boolean;
+            query?: string;
+          };
+          validateMaxResults(params, 'maxResults', 1, 100);
+          const { items, truncated } = await this.withTruncationCheck(
+            scanLimit => this.getLatest(scanLimit, { collapseChats: !fullChats }),
+            maxResults
+          );
+          return {
+            data: applyQuery(items, query),
+            type: ToolCallResultType.Success,
+            ...(truncated ? { note: SpondCore.TRUNCATION_NOTE } : {})
           };
         }
 

@@ -87,6 +87,18 @@ describe('CLI argument parsing', () => {
     });
   });
 
+  it('"latest" maps to getLatest with collapsed chats by default', () => {
+    const result = parseArgs(['latest']);
+
+    expect(result).toEqual({ command: 'getLatest', fullChats: false });
+  });
+
+  it('"latest --max 20 --full-chats" maps to getLatest with maxResults and fullChats', () => {
+    const result = parseArgs(['latest', '--max', '20', '--full-chats']);
+
+    expect(result).toEqual({ command: 'getLatest', fullChats: true, maxResults: 20 });
+  });
+
   it('"search <term>" maps to searchAll with searchTerm', () => {
     const result = parseArgs(['search', 'dugnad']);
 
