@@ -84,3 +84,35 @@ describe('SpondClient.searchPosts', () => {
     expect(results).toHaveLength(5);
   });
 });
+
+describe('SpondClient.searchEvents covers past events', () => {
+  test('scans a past window (maxEndTimestamp, desc) as well as the upcoming one', async () => {
+    const past = { ...makeEvent('past', 'Ulsrudvann rundt'), endTimestamp: '2020-01-01T01:00:00Z' };
+    const upcoming = { ...makeEvent('up', 'Training'), startTimestamp: '2999-01-01T00:00:00Z', endTimestamp: '2999-01-01T01:00:00Z' };
+    const urls: string[] = [];
+    const fn = (async (url: string) => {
+      urls.push(url);
+      const params = new URL(url).searchParams;
+      const body = params.get('maxEndTimestamp') ? [past] : [upcoming];
+      return { ok: true, status: 200, text: async () => '', json: async () => body, headers: new Map() };
+    }) as unknown as typeof import('node-fetch').default;
+    const client = new SpondClient('tok', fn);
+
+    const results = await client.searchEvents('Ulsrudvann', 5);
+
+    expect(results.map(e => e.id)).toEqual(['past']);
+    expect(urls.some(u => new URL(u).searchParams.get('maxEndTimestamp'))).toBe(true);
+    expect(urls.some(u => new URL(u).searchParams.get('minEndTimestamp'))).toBe(true);
+  });
+
+  test('deduplicates an event present in both windows and sorts newest first', async () => {
+    const a = { ...makeEvent('a', 'Cup A'), startTimestamp: '2026-01-01T00:00:00Z' };
+    const b = { ...makeEvent('b', 'Cup B'), startTimestamp: '2026-06-01T00:00:00Z' };
+    const fn = stubFetchReturningWindowedResults([a, b]);
+    const client = new SpondClient('tok', fn);
+
+    const results = await client.searchEvents('Cup', 10);
+
+    expect(results.map(e => e.id)).toEqual(['b', 'a']);
+  });
+});

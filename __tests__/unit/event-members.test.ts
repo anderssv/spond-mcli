@@ -205,3 +205,38 @@ describe('accept/decline without memberId', () => {
     expect(result.data).toEqual({ message: 'Event e1 accepted for member m1 (Andreas)' });
   });
 });
+
+describe('group filters on event lists', () => {
+  function coreWith(events: SpondEvent[]) {
+    const fake = new SpondClientFake();
+    events.forEach(e => fake.addEvent(e));
+    return new SpondCore(fake);
+  }
+  function inGroup(event: SpondEvent, id: string, name: string): SpondEvent {
+    return { ...event, recipients: { ...event.recipients, group: { ...event.recipients.group, id, name } } };
+  }
+
+  test('upcoming honours excludeGroups (case-insensitive name substring) and includeGroups (id)', async () => {
+    const core = coreWith([
+      inGroup(eventWith({ id: 'a', members: [member('m1', 'Andreas', ME)] }), 'g-fotball', 'Bøler IF Fotball G2016'),
+      inGroup(eventWith({ id: 'b', members: [member('m2', 'Marius', ME)] }), 'g-junior', 'BØLER JUNIORKLUBB')
+    ]);
+
+    const excluded = await core.getUpcomingEvents(20, false, { excludeGroups: ['juniorklubb'] }) as any[];
+    const included = await core.getUpcomingEvents(20, false, { includeGroups: ['g-junior'] }) as any[];
+
+    expect(excluded.map(e => e.id)).toEqual(['a']);
+    expect(included.map(e => e.id)).toEqual(['b']);
+  });
+
+  test('MCP get_upcoming_events accepts excludeGroups', async () => {
+    const core = coreWith([
+      inGroup(eventWith({ id: 'a', members: [member('m1', 'Andreas', ME)] }), 'g-fotball', 'Bøler IF Fotball G2016'),
+      inGroup(eventWith({ id: 'b', members: [member('m2', 'Marius', ME)] }), 'g-junior', 'BØLER JUNIORKLUBB')
+    ]);
+
+    const result = await core.processToolCall('get_upcoming_events', { excludeGroups: ['Juniorklubb'] });
+
+    expect((result.data as any[]).map(e => e.id)).toEqual(['a']);
+  });
+});

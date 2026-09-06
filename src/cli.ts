@@ -4,7 +4,8 @@ import { spawn } from 'child_process';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { parseArgs, isHelpFlag, extractConfigDir, USAGE, CliCommand } from './cli-args.js';
+import { parseArgs, isHelpFlag, extractGlobalOptions, USAGE, CliCommand } from './cli-args.js';
+import { setTimeZone } from './local-time.js';
 import { SpondCore, CoreError } from './spond-core.js';
 import { REGISTRATION_STATUS_EXPLANATION } from './domain-types.js';
 import { getTokenWithFileFallback, readStoredTokens, tokensFile, setConfigDir } from './token-config.js';
@@ -18,6 +19,10 @@ Spond CLI - Agent Guide
 
 Output: every command prints JSON to stdout on success. Errors go to
 stderr and the process exits non-zero.
+
+Times: all timestamps are UTC (Z); use the *Local twins (startTimeLocal,
+timestampLocal, ...) when reporting to humans. Zone: --tz > $SPOND_TZ >
+system. Search covers past and upcoming events (200 each side of now).
 
 Auth: reads SPOND_TOKEN, falling back to ~/.config/spond/tokens.json
 (access + refresh token in one file; --config-dir <dir> or
@@ -76,19 +81,19 @@ type ApiCommand = Exclude<CliCommand, { command: 'login' } | { command: 'refresh
 async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data: unknown; notFound?: boolean }> {
   switch (cmd.command) {
     case 'getEvents':
-      return { data: await core.getEvents(cmd.params, { needsResponse: cmd.needsResponse }) };
+      return { data: await core.getEvents(cmd.params, { needsResponse: cmd.needsResponse, excludeGroups: cmd.excludeGroups, includeGroups: cmd.includeGroups }) };
     case 'getEventById': {
       const event = await core.getEventById(cmd.eventId, cmd.includeMembers);
       return { data: event, notFound: !event };
     }
     case 'getUpcomingEvents':
-      return { data: await core.getUpcomingEvents(cmd.maxResults, false, { needsResponse: cmd.needsResponse }) };
+      return { data: await core.getUpcomingEvents(cmd.maxResults, false, { needsResponse: cmd.needsResponse, excludeGroups: cmd.excludeGroups, includeGroups: cmd.includeGroups }) };
     case 'searchEvents':
       return { data: await core.searchEvents(cmd.searchTerm, cmd.maxResults) };
     case 'searchAll':
       return { data: await core.searchAll(cmd.searchTerm, cmd.maxResults) };
     case 'getLatest':
-      return { data: await core.getLatest(cmd.maxResults, { collapseChats: !cmd.fullChats }) };
+      return { data: await core.getLatest(cmd.maxResults, { collapseChats: !cmd.fullChats, excludeGroups: cmd.excludeGroups, includeGroups: cmd.includeGroups }) };
     case 'searchFiles':
       return { data: await core.searchFiles(cmd.searchTerm, { groupName: cmd.groupName, content: cmd.content }, cmd.maxResults) };
     case 'getEventsByGroup':
@@ -135,9 +140,10 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
 async function main(): Promise<void> {
   let argv = process.argv.slice(2);
   try {
-    const extracted = extractConfigDir(argv);
+    const extracted = extractGlobalOptions(argv);
     argv = extracted.argv;
     if (extracted.configDir) setConfigDir(extracted.configDir);
+    if (extracted.timeZone) setTimeZone(extracted.timeZone);
   } catch (error) {
     console.error((error as Error).message);
     process.exit(1);

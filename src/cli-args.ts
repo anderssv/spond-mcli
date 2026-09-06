@@ -2,12 +2,12 @@ import docopt from 'docopt';
 import { SpondEventsQueryParams, SpondPostsQueryParams } from './domain-types.js';
 
 export type CliCommand =
-  | { command: 'getEvents'; params: SpondEventsQueryParams; needsResponse?: boolean }
+  | { command: 'getEvents'; params: SpondEventsQueryParams; needsResponse?: boolean; excludeGroups?: string[]; includeGroups?: string[] }
   | { command: 'getEventById'; eventId: string; includeMembers: boolean }
-  | { command: 'getUpcomingEvents'; maxResults?: number; needsResponse?: boolean }
+  | { command: 'getUpcomingEvents'; maxResults?: number; needsResponse?: boolean; excludeGroups?: string[]; includeGroups?: string[] }
   | { command: 'searchEvents'; searchTerm: string; maxResults?: number }
   | { command: 'searchAll'; searchTerm: string; maxResults?: number }
-  | { command: 'getLatest'; maxResults?: number; fullChats: boolean }
+  | { command: 'getLatest'; maxResults?: number; fullChats: boolean; excludeGroups?: string[]; includeGroups?: string[] }
   | { command: 'searchFiles'; searchTerm: string; groupName?: string; content: boolean; maxResults?: number }
   | { command: 'getEventsByGroup'; groupName: string; maxResults?: number }
   | { command: 'getPosts'; params: SpondPostsQueryParams }
@@ -35,12 +35,12 @@ const USAGE = `\
 Spond CLI - Command line interface for the Spond API.
 
 Usage:
-  spond-mcli latest [--max <n>] [--full-chats]
+  spond-mcli latest [--max <n>] [--full-chats] [--exclude-group <g>]... [--include-group <g>]...
   spond-mcli search <searchTerm> [--max <n>]
   spond-mcli search-files <searchTerm> [--group <groupName>] [--content] [--max <n>]
-  spond-mcli events [--max <n>] [--include-comments] [--include-hidden] [--order <order>] [--group-id <id>] [--min-end-timestamp <ts>] [--max-end-timestamp <ts>] [--needs-response]
+  spond-mcli events [--max <n>] [--include-comments] [--include-hidden] [--order <order>] [--group-id <id>] [--min-end-timestamp <ts>] [--max-end-timestamp <ts>] [--needs-response] [--exclude-group <g>]... [--include-group <g>]...
   spond-mcli event <eventId> [--include-members]
-  spond-mcli upcoming [--max <n>] [--needs-response]
+  spond-mcli upcoming [--max <n>] [--needs-response] [--exclude-group <g>]... [--include-group <g>]...
   spond-mcli search-events <searchTerm> [--max <n>]
   spond-mcli events-by-group <groupName> [--max <n>]
   spond-mcli posts [--max <n>] [--type <type>] [--group-id <id>] [--include-read-status]
@@ -146,6 +146,34 @@ Login:
   expired (after ~3 months) and you want a clear error before running
   a real command, or you're scripting outside the normal command flow.
 
+Time zones:
+  Spond returns UTC. Every timestamp field (startTime, endTime, timestamp,
+  timelineTimestamp) is UTC with a Z suffix, and comes with a *Local twin
+  (startTimeLocal, endTimeLocal, timestampLocal, timelineTimestampLocal)
+  rendered in the local zone with its offset, e.g. 2026-09-08T18:00:00+02:00.
+  Zone: --tz <IANA zone> (any position) > $SPOND_TZ > the system zone. On
+  a UTC server set SPOND_TZ=Europe/Oslo (or pass --tz) or the *Local
+  fields are UTC too. Report the *Local values to humans.
+
+Search horizon:
+  search / search-events scan a window of up to 200 events on each side
+  of now (past and upcoming), so past events are found. Older than that
+  window: use events-by-group or events --max-end-timestamp.
+
+Data caveats (Spond, not the CLI):
+  - Cups/tournaments often have a placeholder endTime (e.g. one hour)
+    with "kampoppsett kommer" in the description — don't present them
+    as one-hour commitments.
+  - cancelledReason is included in list output whenever an event is
+    cancelled (registrationStatus "cancelled"); it is absent otherwise.
+  - Chat messages of type IMAGE/FILE have text "" (always a string).
+
+Group filters:
+  --exclude-group <g> / --include-group <g> (repeatable) on upcoming,
+  events and latest. <g> is a groupId (exact) or a groupName fragment
+  (case-insensitive). Purely mechanical — which groups matter is policy
+  that belongs with the caller.
+
 Config dir:
   All login state lives in one directory: tokens.json (access + refresh
   token, chmod 600) and members.json (cache). Default ~/.config/spond,
@@ -159,6 +187,9 @@ Options:
                               ~/.config/spond (or $SPOND_CONFIG_DIR)
   --needs-response           Only events that are open AND unanswered by a
                               member you are guardian for (needsResponse=true)
+  --exclude-group <g>        Drop items from this group (id or name fragment); repeatable
+  --include-group <g>        Keep only items from this group (id or name fragment); repeatable
+  --tz <zone>                IANA zone for the *Local timestamp fields (default $SPOND_TZ, else system)
   --browser                  Log in via a browser window instead of email/password
                               (needed for accounts with 2FA enabled)
   --username <email>         Spond email for non-interactive login (overrides SPOND_USERNAME)
@@ -179,6 +210,10 @@ Options:
   --include-read-status      Include read status
 
 Members and responses:
+  Every timeline item (latest, search) also carries normalised "title"
+  and "preview" (event: heading/description, post: title/body, chat:
+  group name/text), so one coalesce works for every kind.
+
   Every event summary (upcoming, events, search, latest) carries
   "members": the members of that event's group you are guardian for,
   each with its own attendanceStatus:
@@ -206,30 +241,54 @@ Accept/Decline an event:
 
 export { USAGE };
 
+export interface GlobalOptions {
+  argv: string[];
+  configDir?: string;
+  timeZone?: string;
+}
+
+const GLOBAL_OPTIONS: Record<string, keyof Omit<GlobalOptions, 'argv'>> = {
+  '--config-dir': 'configDir',
+  '--tz': 'timeZone'
+};
+
 /**
- * Pull the global --config-dir <dir> (or --config-dir=<dir>) out of argv before
- * docopt sees it, so it works in any position for every command.
+ * Pull the global options (--config-dir <dir>, --tz <zone>, also --opt=value)
+ * out of argv before docopt sees it, so they work in any position for every command.
  */
-export function extractConfigDir(argv: string[]): { argv: string[]; configDir?: string } {
-  const rest: string[] = [];
-  let configDir: string | undefined;
+export function extractGlobalOptions(argv: string[]): GlobalOptions {
+  const result: GlobalOptions = { argv: [], configDir: undefined, timeZone: undefined };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--config-dir') {
-      const value = argv[i + 1];
-      if (!value || value.startsWith('-')) {
-        throw new Error('--config-dir requires a directory argument');
-      }
-      configDir = value;
-      i++;
-    } else if (arg.startsWith('--config-dir=')) {
-      configDir = arg.slice('--config-dir='.length);
-      if (!configDir) throw new Error('--config-dir requires a directory argument');
-    } else {
-      rest.push(arg);
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    const key = GLOBAL_OPTIONS[name];
+    if (!key) {
+      result.argv.push(arg);
+      continue;
     }
+    const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
+    if (!value || (eq === -1 && value.startsWith('-'))) {
+      throw new Error(`${name} requires an argument`);
+    }
+    result[key] = value;
   }
+  return result;
+}
+
+/** @deprecated use extractGlobalOptions */
+export function extractConfigDir(argv: string[]): { argv: string[]; configDir?: string } {
+  const { argv: rest, configDir } = extractGlobalOptions(argv);
   return { argv: rest, configDir };
+}
+
+function groupFilters(args: Record<string, unknown>): { excludeGroups?: string[]; includeGroups?: string[] } {
+  const exclude = args['--exclude-group'] as string[] | undefined;
+  const include = args['--include-group'] as string[] | undefined;
+  return {
+    ...(exclude?.length ? { excludeGroups: exclude } : {}),
+    ...(include?.length ? { includeGroups: include } : {})
+  };
 }
 
 export function isHelpFlag(argv: string[]): boolean {
@@ -261,7 +320,7 @@ export function parseArgs(argv: string[]): CliCommand | null {
     if (args['--group-id']) params.groupId = args['--group-id'] as string;
     if (args['--min-end-timestamp']) params.minEndTimestamp = args['--min-end-timestamp'] as string;
     if (args['--max-end-timestamp']) params.maxEndTimestamp = args['--max-end-timestamp'] as string;
-    return { command: 'getEvents', params, ...(args['--needs-response'] ? { needsResponse: true } : {}) };
+    return { command: 'getEvents', params, ...(args['--needs-response'] ? { needsResponse: true } : {}), ...groupFilters(args) };
   }
 
   if (args['event']) {
@@ -276,7 +335,8 @@ export function parseArgs(argv: string[]): CliCommand | null {
     return {
       command: 'getUpcomingEvents',
       ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {}),
-      ...(args['--needs-response'] ? { needsResponse: true } : {})
+      ...(args['--needs-response'] ? { needsResponse: true } : {}),
+      ...groupFilters(args)
     };
   }
 
@@ -294,7 +354,8 @@ export function parseArgs(argv: string[]): CliCommand | null {
     return {
       command: 'getLatest',
       fullChats: !!args['--full-chats'],
-      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
+      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {}),
+      ...groupFilters(args)
     };
   }
 

@@ -190,15 +190,30 @@ export class SpondClient implements ISpondClient {
   }
 
   async searchEvents(searchTerm: string, maxResults: number = 50): Promise<SpondEvent[]> {
-    const events = await this.getEvents({ max: SEARCH_SCAN_WINDOW });
+    // Two windows around now — the API's default feed is upcoming-only, and a
+    // search that silently ignores past events answers "did X happen?" wrong.
+    const nowIso = new Date().toISOString();
+    const [past, upcoming] = await Promise.all([
+      this.getEvents({ max: SEARCH_SCAN_WINDOW, order: 'desc', maxEndTimestamp: nowIso }),
+      this.getEvents({ max: SEARCH_SCAN_WINDOW, order: 'asc', minEndTimestamp: nowIso })
+    ]);
 
     const lowerSearchTerm = searchTerm.toLowerCase();
+    const seen = new Set<string>();
 
-    return events.filter(event =>
-      (event.heading?.toLowerCase()?.includes(lowerSearchTerm)) ||
-      (event.description?.toLowerCase()?.includes(lowerSearchTerm)) ||
-      (event.recipients?.group?.name?.toLowerCase()?.includes(lowerSearchTerm))
-    ).slice(0, maxResults);
+    return [...past, ...upcoming]
+      .filter(event => {
+        if (seen.has(event.id)) return false;
+        seen.add(event.id);
+        return true;
+      })
+      .filter(event =>
+        (event.heading?.toLowerCase()?.includes(lowerSearchTerm)) ||
+        (event.description?.toLowerCase()?.includes(lowerSearchTerm)) ||
+        (event.recipients?.group?.name?.toLowerCase()?.includes(lowerSearchTerm))
+      )
+      .sort((a, b) => new Date(b.startTimestamp ?? 0).getTime() - new Date(a.startTimestamp ?? 0).getTime())
+      .slice(0, maxResults);
   }
 
   async getPosts(params: SpondPostsQueryParams = {}): Promise<SpondPost[]> {

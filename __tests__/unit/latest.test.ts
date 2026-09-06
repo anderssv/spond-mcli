@@ -183,3 +183,69 @@ describe('SpondCore.getLatest', () => {
     expect(result.map(r => r.text ?? r.id)).toEqual(['Recent', 'p1']);
   });
 });
+
+describe('SpondCore.getLatest normalised fields and filters', () => {
+  test('every item has title and preview regardless of kind, and chat text is always a string', async () => {
+    const client = buildClient();
+    client.addEvent({ ...makeEvent('e1', 'Match', '2026-09-03T12:00:00Z'), description: 'Bring shin pads' });
+    client.addPost(makePost('p1', 'Dugnad', '2026-09-04T12:00:00Z'));
+    const imageOnly: SpondChatMessage = { chatId: 'c1', msgNum: 1, user: 'user1', type: 'IMAGE', timestamp: '2026-09-05T12:00:00Z' };
+    client.addChat(makeChat('c1', imageOnly));
+    client.setChatMessages('c1', [imageOnly]);
+    const core = new SpondCore(client);
+
+    const collapsed = await core.getLatest();
+    const full = await core.getLatest(50, { collapseChats: false });
+
+    const byKind = Object.fromEntries(collapsed.map(i => [i.kind, i]));
+    expect(byKind.event.title).toBe('Match');
+    expect(byKind.event.preview).toBe('Bring shin pads');
+    expect(byKind.post.title).toBe('Dugnad');
+    expect(byKind.post.preview).toBe('body');
+    expect(byKind.chat.title).toBe('U12 Boys');
+    expect(byKind.chat.text).toBe('');
+    expect(byKind.chat.preview).toBe('');
+    const msg = full.find(i => i.kind === 'chat-message')!;
+    expect(msg.text).toBe('');
+    expect(msg.type).toBe('IMAGE');
+    expect(msg.title).toBe('U12 Boys');
+  });
+
+  test('adds local-time fields next to every UTC timestamp', async () => {
+    const client = buildClient();
+    client.addEvent({ ...makeEvent('e1', 'Match', '2026-09-03T12:00:00Z'), startTimestamp: '2026-09-08T16:00:00Z', endTimestamp: '2026-09-08T18:00:00Z' });
+    client.addPost(makePost('p1', 'Dugnad', '2026-09-04T12:00:00Z'));
+    const core = new SpondCore(client);
+    const { setTimeZone, resetTimeZone } = await import('../../src/local-time.js');
+    setTimeZone('Europe/Oslo');
+    try {
+      const result = await core.getLatest();
+      const event = result.find(i => i.kind === 'event')!;
+      const post = result.find(i => i.kind === 'post')!;
+
+      expect(event.startTimeLocal).toBe('2026-09-08T18:00:00+02:00');
+      expect(event.endTimeLocal).toBe('2026-09-08T20:00:00+02:00');
+      expect(post.timestampLocal).toBe('2026-09-04T14:00:00+02:00');
+      expect(event.timelineTimestampLocal).toBe('2026-09-03T14:00:00+02:00');
+    } finally {
+      resetTimeZone();
+    }
+  });
+
+  test('excludeGroups drops items from matching groups (name substring or id), includeGroups keeps only them', async () => {
+    const client = buildClient();
+    client.addGroup(makeGroup('group2', 'Stikkontakten Junior'));
+    client.addEvent(makeEvent('e1', 'Match', '2026-09-03T12:00:00Z'));
+    const dropIn = makeEvent('e2', 'Open', '2026-09-03T13:00:00Z');
+    dropIn.recipients.group = { ...dropIn.recipients.group, id: 'group2', name: 'Stikkontakten Junior' };
+    client.addEvent(dropIn);
+    client.addPost({ ...makePost('p1', 'Dugnad', '2026-09-04T12:00:00Z'), groupId: 'group2' });
+    const core = new SpondCore(client);
+
+    const excluded = await core.getLatest(50, { excludeGroups: ['stikkontakten'] });
+    const included = await core.getLatest(50, { includeGroups: ['group2'] });
+
+    expect(excluded.map(i => i.id)).toEqual(['e1']);
+    expect(included.map(i => i.id).sort()).toEqual(['e2', 'p1']);
+  });
+});

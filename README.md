@@ -199,6 +199,29 @@ With several candidates the command fails and lists them; pick the
 (`needsResponse` param on `get_events`/`get_upcoming_events`, optional
 `memberId` on `accept_event`/`decline_event`).
 
+### Local times, normalised timeline fields, group filters
+
+Spond returns UTC, and so do the plain timestamp fields. Every one of them
+has a `*Local` twin rendered with its offset — `startTimeLocal`,
+`endTimeLocal`, `timestampLocal`, `timelineTimestampLocal` — in the zone
+from `--tz <IANA zone>` (any position), else `$SPOND_TZ`, else the system
+zone. On a UTC server, set `SPOND_TZ=Europe/Oslo` or the local twins are
+UTC too.
+
+```sh
+spond-mcli --tz Europe/Oslo upcoming            # "startTimeLocal": "2026-09-08T18:00:00+02:00"
+spond-mcli latest --exclude-group Juniorklubb --exclude-group Stikkontakten
+spond-mcli upcoming --include-group G2016
+```
+
+`latest` and `search` items all carry `title` and `preview` (event:
+heading/description, post: title/body, chat: group name/text), so one
+coalesce works for every `kind`; chat `text` is always a string (`""` for
+image/file messages — see `type`). `search`/`search-events` scan past *and*
+upcoming events (200 each side of now). `--exclude-group`/`--include-group`
+(repeatable; groupId exact or groupName fragment, case-insensitive) work on
+`upcoming`, `events` and `latest`. Upgrading from ≤3.7: purely additive.
+
 To use mock data, or a token not already saved to `~/.config/spond/tokens.json`,
 set `SPOND_TOKEN` explicitly:
 ```json

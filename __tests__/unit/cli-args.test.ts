@@ -1,4 +1,4 @@
-import { parseArgs, isHelpFlag, CliCommand } from '../../src/cli-args.js';
+import { parseArgs, isHelpFlag, extractGlobalOptions, CliCommand } from '../../src/cli-args.js';
 
 describe('CLI argument parsing', () => {
   // Event commands
@@ -450,5 +450,27 @@ describe('needs-response filter and optional memberId', () => {
 
   it('"decline-event <eventId>" without memberId leaves memberId undefined', () => {
     expect(parseArgs(['decline-event', 'evt-1'])).toEqual({ command: 'declineEvent', eventId: 'evt-1', memberId: undefined });
+  });
+});
+
+describe('group filters and --tz', () => {
+  it('"upcoming --exclude-group A --exclude-group B" collects repeated groups', () => {
+    expect(parseArgs(['upcoming', '--exclude-group', 'Juniorklubb', '--exclude-group', 'Stikkontakten']))
+      .toEqual({ command: 'getUpcomingEvents', excludeGroups: ['Juniorklubb', 'Stikkontakten'] });
+  });
+
+  it('"latest --include-group X" sets includeGroups', () => {
+    expect(parseArgs(['latest', '--include-group', 'G2016']))
+      .toEqual({ command: 'getLatest', fullChats: false, includeGroups: ['G2016'] });
+  });
+
+  it('"events --exclude-group X" sets excludeGroups next to params', () => {
+    expect(parseArgs(['events', '--exclude-group', 'X']))
+      .toEqual({ command: 'getEvents', params: {}, excludeGroups: ['X'] });
+  });
+
+  it('extractGlobalOptions strips --tz anywhere', () => {
+    expect(extractGlobalOptions(['upcoming', '--tz', 'Europe/Oslo'])).toEqual({ argv: ['upcoming'], configDir: undefined, timeZone: 'Europe/Oslo' });
+    expect(extractGlobalOptions(['--config-dir', '/x', '--tz=UTC', 'groups'])).toEqual({ argv: ['groups'], configDir: '/x', timeZone: 'UTC' });
   });
 });

@@ -3,6 +3,7 @@ import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
 import { applyQuery } from './jmespath-query.js';
+import { formatLocal } from './local-time.js';
 import { promises as fs } from 'fs';
 import { dirname } from 'path';
 
@@ -18,13 +19,43 @@ export { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
 import { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
 
 /** Post-summary filters shared by the CLI flags and the MCP tool params. */
-export interface EventFilter {
+export interface EventFilter extends GroupFilter {
   /** Keep only events where registrationStatus is "open" and a managed member is "unanswered". */
   needsResponse?: boolean;
 }
 
+/** Group filters: each entry matches a groupId exactly or a groupName case-insensitively as a substring. */
+export interface GroupFilter {
+  excludeGroups?: string[];
+  includeGroups?: string[];
+}
+
+function groupMatches(item: object, needle: string): boolean {
+  const { groupId, groupName } = item as { groupId?: unknown; groupName?: unknown };
+  const n = needle.toLowerCase();
+  return (typeof groupId === 'string' && groupId === needle)
+    || (typeof groupName === 'string' && groupName.toLowerCase().includes(n));
+}
+
+export function applyGroupFilter<T extends object>(items: T[], filter: GroupFilter): T[] {
+  let result = items;
+  if (filter.includeGroups?.length) {
+    result = result.filter(item => filter.includeGroups!.some(g => groupMatches(item, g)));
+  }
+  if (filter.excludeGroups?.length) {
+    result = result.filter(item => !filter.excludeGroups!.some(g => groupMatches(item, g)));
+  }
+  return result;
+}
+
 export function applyEventFilter<T extends { needsResponse: boolean }>(summaries: T[], filter: EventFilter): T[] {
-  return filter.needsResponse ? summaries.filter(s => s.needsResponse) : summaries;
+  const byGroup = applyGroupFilter(summaries, filter);
+  return filter.needsResponse ? byGroup.filter(s => s.needsResponse) : byGroup;
+}
+
+/** Normalised "what does this say" fields, the same on every timeline kind. */
+function withTitlePreview<T extends Record<string, unknown>>(item: T, title: unknown, preview: unknown): T & { title: string; preview: string } {
+  return { ...item, title: typeof title === 'string' ? title : '', preview: typeof preview === 'string' ? preview : '' };
 }
 
 function requireParams<T extends Record<string, unknown>>(params: T, ...names: (keyof T & string)[]): void {
@@ -200,16 +231,16 @@ export class SpondCore {
       this.spondClient.getGroups()
     ]);
 
-    const eventResults = events.map(event => ({
-      kind: 'event' as const,
-      ...this.createEventSummary(event, userProfileId)
-    }));
+    const eventResults = events.map(event => {
+      const summary = this.createEventSummary(event, userProfileId);
+      return withTitlePreview({ kind: 'event' as const, ...summary }, summary.heading, summary.description);
+    });
 
     const matchingPosts = postLists.flat().filter(post => matchesSearchTerm(post, searchTerm));
-    const postResults = matchingPosts.map(post => ({
-      kind: 'post' as const,
-      ...this.createPostSummary(post, groups)
-    }));
+    const postResults = matchingPosts.map(post => {
+      const summary = this.createPostSummary(post, groups);
+      return withTitlePreview({ kind: 'post' as const, ...summary }, summary.title, summary.body);
+    });
 
     const sortKey = (result: Record<string, unknown>) =>
       new Date((result.startTime ?? result.timestamp ?? 0) as string | number).getTime();
@@ -221,9 +252,10 @@ export class SpondCore {
 
   async getLatest(
     maxResults: number = 50,
-    options: { collapseChats?: boolean } = {}
+    options: { collapseChats?: boolean } & GroupFilter = {}
   ): Promise<Array<Record<string, unknown> & { kind: 'event' | 'post' | 'chat' | 'chat-message' }>> {
     const collapseChats = options.collapseChats ?? true;
+    const groupFilter: GroupFilter = { excludeGroups: options.excludeGroups, includeGroups: options.includeGroups };
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
     const [pastEvents, upcomingEvents, posts, chats, userProfileId, groups] = await Promise.all([
@@ -249,35 +281,51 @@ export class SpondCore {
         seenEventIds.add(event.id);
         return true;
       })
-      .map(event => ({
-        kind: 'event' as const,
-        timelineTimestamp: event.inviteTime ?? event.startTimestamp,
-        ...this.createEventSummary(event, userProfileId)
-      }))
+      .map(event => {
+        const summary = this.createEventSummary(event, userProfileId);
+        const timelineTimestamp = event.inviteTime ?? event.startTimestamp;
+        return withTitlePreview({
+          kind: 'event' as const,
+          timelineTimestamp,
+          timelineTimestampLocal: formatLocal(timelineTimestamp),
+          ...summary
+        }, summary.heading, summary.description);
+      })
       .filter(item => item.timelineTimestamp && timeOf(item) <= nowMs);
-    const postItems = posts.map(post => ({
-      kind: 'post' as const,
-      timelineTimestamp: post.timestamp,
-      ...this.createPostSummary(post, groups)
-    }));
+    const postItems = posts.map(post => {
+      const summary = this.createPostSummary(post, groups);
+      return withTitlePreview({
+        kind: 'post' as const,
+        timelineTimestamp: post.timestamp,
+        timelineTimestampLocal: formatLocal(post.timestamp),
+        ...summary
+      }, summary.title, summary.body);
+    });
     const chatItems = chats
       .map(chat => {
         const summary = this.createChatSummary(chat, groups);
-        return {
+        const text = summary.lastMessage.text ?? '';
+        return withTitlePreview({
           kind: 'chat' as const,
           timelineTimestamp: summary.lastMessage.timestamp,
+          timelineTimestampLocal: formatLocal(summary.lastMessage.timestamp),
           chatId: summary.id,
           chatType: summary.type,
+          groupId: summary.groupId,
           groupName: summary.groupName,
           unread: summary.unread,
           from: summary.lastMessage.from,
-          text: summary.lastMessage.text,
-          timestamp: summary.lastMessage.timestamp
-        };
+          text,
+          type: summary.lastMessage.type,
+          timestamp: summary.lastMessage.timestamp,
+          timestampLocal: formatLocal(summary.lastMessage.timestamp)
+        }, summary.groupName ?? summary.lastMessage.from, text);
       })
       .filter(item => item.timelineTimestamp);
 
-    const merged = [...eventItems, ...postItems, ...chatItems]
+    type TimelineItem = Record<string, unknown> & { kind: 'event' | 'post' | 'chat' | 'chat-message'; timelineTimestamp?: string };
+    const allItems: TimelineItem[] = [...eventItems, ...postItems, ...chatItems];
+    const merged = applyGroupFilter(allItems, groupFilter)
       .sort((a, b) => timeOf(b) - timeOf(a));
     if (collapseChats) {
       return merged.slice(0, maxResults);
@@ -290,21 +338,25 @@ export class SpondCore {
     // so a single pass is enough.
     const top = merged.slice(0, maxResults);
     const cutoff = top.length === maxResults ? timeOf(top[top.length - 1]) : 0;
-    const recentChats = chatItems.filter(item => timeOf(item) >= cutoff);
+    const recentChats = applyGroupFilter(chatItems, groupFilter).filter(item => timeOf(item) >= cutoff);
     const expansions = await Promise.all(recentChats.map(async item => {
       const messages = await this.spondClient.getChatMessages(item.chatId, maxResults);
       return messages
         .filter(msg => new Date(msg.timestamp).getTime() >= cutoff)
-        .map(msg => ({
+        .map(msg => withTitlePreview({
           kind: 'chat-message' as const,
           timelineTimestamp: msg.timestamp,
+          timelineTimestampLocal: formatLocal(msg.timestamp),
           chatId: item.chatId,
+          groupId: item.groupId,
           groupName: item.groupName,
           from: msg.user,
-          text: msg.text,
+          // Always a string: image/attachment-only messages have no text (see type).
+          text: msg.text ?? '',
           type: msg.type,
-          timestamp: msg.timestamp
-        }));
+          timestamp: msg.timestamp,
+          timestampLocal: formatLocal(msg.timestamp)
+        }, item.groupName ?? msg.user, msg.text ?? ''));
     }));
 
     return [...merged.filter(item => item.kind !== 'chat'), ...expansions.flat()]
@@ -537,6 +589,21 @@ export class SpondCore {
               minimum: 1,
               maximum: 100
             },
+            needsResponse: {
+              type: 'boolean',
+              description: 'Only events that need a response: registrationStatus "open" AND a member you are guardian for is "unanswered"',
+              default: false
+            },
+            excludeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Drop events from these groups (groupId exact, or groupName case-insensitive substring)'
+            },
+            includeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Keep only events from these groups (groupId exact, or groupName case-insensitive substring)'
+            },
             minEndTimestamp: {
               type: 'string',
               description: 'Minimum end timestamp (ISO 8601 format)',
@@ -605,6 +672,16 @@ export class SpondCore {
               type: 'boolean',
               description: 'Only events that actually need a response: registrationStatus "open" AND some member you are guardian for is "unanswered". Use this instead of counting unanswered events — most unanswered events are "pending" (invite not sent yet) and cannot be answered.',
               default: false
+            },
+            excludeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Drop events from these groups (groupId exact, or groupName case-insensitive substring)'
+            },
+            includeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Keep only events from these groups (groupId exact, or groupName case-insensitive substring)'
             }
           }
         }
@@ -788,6 +865,16 @@ export class SpondCore {
               default: 50,
               minimum: 1,
               maximum: 100
+            },
+            excludeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Drop items from these groups (groupId exact, or groupName case-insensitive substring)'
+            },
+            includeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Keep only items from these groups (groupId exact, or groupName case-insensitive substring)'
             },
             fullChats: {
               type: 'boolean',
@@ -1045,9 +1132,9 @@ export class SpondCore {
     try {
       switch (toolName) {
         case 'get_events': {
-          const { query, groupName, maxResults, needsResponse, ...rest } = params as SpondEventsQueryParams & { query?: string; groupName?: string; maxResults?: number; needsResponse?: boolean };
+          const { query, groupName, maxResults, needsResponse, excludeGroups, includeGroups, ...rest } = params as SpondEventsQueryParams & { query?: string; groupName?: string; maxResults?: number; needsResponse?: boolean; excludeGroups?: string[]; includeGroups?: string[] };
           const limit = maxResults ?? 20;
-          const filter: EventFilter = { needsResponse };
+          const filter: EventFilter = { needsResponse, excludeGroups, includeGroups };
           const { items, truncated } = groupName
             ? await this.withTruncationCheck(async scanLimit => applyEventFilter(await this.getEventsByGroup(groupName, scanLimit, rest), filter), limit)
             : await this.withTruncationCheck(scanLimit => this.getEvents({ ...rest, max: scanLimit }, filter), limit);
@@ -1073,13 +1160,15 @@ export class SpondCore {
         }
 
         case 'get_upcoming_events': {
-          const { maxResults = 20, addProfileInfo = false, needsResponse = false } = params as { 
+          const { maxResults = 20, addProfileInfo = false, needsResponse = false, excludeGroups, includeGroups } = params as { 
             maxResults?: number; 
             addProfileInfo?: boolean; 
             needsResponse?: boolean;
+            excludeGroups?: string[];
+            includeGroups?: string[];
           };
           return {
-            data: await this.getUpcomingEvents(maxResults, addProfileInfo, { needsResponse }),
+            data: await this.getUpcomingEvents(maxResults, addProfileInfo, { needsResponse, excludeGroups, includeGroups }),
             type: ToolCallResultType.Success
           };
         }
@@ -1160,14 +1249,16 @@ export class SpondCore {
         }
 
         case 'get_latest': {
-          const { maxResults = 50, fullChats = false, query } = params as {
+          const { maxResults = 50, fullChats = false, query, excludeGroups, includeGroups } = params as {
             maxResults?: number;
             fullChats?: boolean;
             query?: string;
+            excludeGroups?: string[];
+            includeGroups?: string[];
           };
           validateMaxResults(params, 'maxResults', 1, 100);
           const { items, truncated } = await this.withTruncationCheck(
-            scanLimit => this.getLatest(scanLimit, { collapseChats: !fullChats }),
+            scanLimit => this.getLatest(scanLimit, { collapseChats: !fullChats, excludeGroups, includeGroups }),
             maxResults
           );
           return {
@@ -1400,7 +1491,9 @@ export class SpondCore {
       groupName: event.recipients?.group?.name || 'Unknown Group',
       groupId: event.recipients?.group?.id || 'unknown',
       startTime: event.startTimestamp || 'unknown',
+      startTimeLocal: formatLocal(event.startTimestamp),
       endTime: event.endTimestamp || 'unknown', 
+      endTimeLocal: formatLocal(event.endTimestamp),
       location: event.location?.feature || event.location?.address || 'Not specified',
       description: event.description?.length > 50 ? event.description.substring(0, 50) + '...' : (event.description || 'No description'),
       registrationStatus,
@@ -1456,6 +1549,7 @@ export class SpondCore {
       groupName: group?.name || 'Unknown Group',
       groupId: post.groupId,
       timestamp: post.timestamp,
+      timestampLocal: formatLocal(post.timestamp),
       ownerId: post.ownerId,
       body: body && body.length > 100 ? body.substring(0, 100) + '...' : body,
       type: post.type,
