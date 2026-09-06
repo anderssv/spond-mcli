@@ -195,3 +195,16 @@ npm run dev
 # Lint
 npm run lint
 ```
+
+## Releasing
+
+1. Bump `version` in `package.json` (and `package-lock.json`) **and**
+   `SERVER_VERSION` in `src/mcp-server.ts` — a test fails if they differ.
+2. `npm test`, `npm run lint`, `npm run build`; commit and push.
+3. `npm publish` (the `prepare` script builds `dist/` first).
+4. If you run the HTTP MCP server on Dokku: `git push dokku main` (the
+   `dokku` remote). Clients keep working — they authenticate per request
+   with a refresh token in the header.
+5. Any machine installing via mise/npm `latest` (e.g. a Claude daemon) picks
+   the new version up on its next `mise install`/restart.
+
