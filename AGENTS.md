@@ -59,8 +59,10 @@ The server provides 21 tools:
 - `get_upcoming_events` - Get future events
 - `search_events` - Search events by keyword
 - `get_events_by_group` - Get events from specific group by name
-- `accept_event` - Accept an event invitation
-- `decline_event` - Decline an event invitation
+- `accept_event` - Accept an event invitation. `memberId` is optional: omitted, the single member you are guardian for in the event's group is used; several candidates → error listing them
+- `decline_event` - Decline an event invitation (same optional `memberId`)
+
+Event summaries (from `get_events`, `get_upcoming_events`, `search_*`, `get_latest`) include `members`: the members of the event's group the caller is guardian for, each with its own `attendanceStatus` (`[{memberId, firstName, attendanceStatus}]`, empty for adult-only groups; read from the event payload, not a cache). `needsResponse` is true only when `registrationStatus` is `open` AND a member is `unanswered` — `get_events`/`get_upcoming_events` accept `needsResponse: true` to filter on it. Do not count raw `unanswered` events: most are `pending` (invite not sent yet).
 
 ### Post Tools
 - `get_posts` - Get posts with filtering (type: PLAIN/POLL/PAYMENT, includeComments, includeReadStatus, max, groupId, timestamps). POLL posts include a `poll` object (question, description, options with vote counts); PAYMENT posts (actual type `CLUB_PAYMENT`) include a `payment` object (status, amount)

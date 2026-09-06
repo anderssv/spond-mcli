@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
 import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
@@ -16,6 +16,16 @@ const SEARCH_ALL_POST_SCAN_WINDOW = 200;
 
 export { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
 import { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
+
+/** Post-summary filters shared by the CLI flags and the MCP tool params. */
+export interface EventFilter {
+  /** Keep only events where registrationStatus is "open" and a managed member is "unanswered". */
+  needsResponse?: boolean;
+}
+
+export function applyEventFilter<T extends { needsResponse: boolean }>(summaries: T[], filter: EventFilter): T[] {
+  return filter.needsResponse ? summaries.filter(s => s.needsResponse) : summaries;
+}
 
 function requireParams<T extends Record<string, unknown>>(params: T, ...names: (keyof T & string)[]): void {
   for (const name of names) {
@@ -98,10 +108,10 @@ export class SpondCore {
     return groups.map(group => this.createGroupSummary(group));
   }
 
-  async getEvents(params: SpondEventsQueryParams = {}) {
+  async getEvents(params: SpondEventsQueryParams = {}, filter: EventFilter = {}) {
     const events = await this.spondClient.getEvents(params);
     const userProfileId = await this.resolveUserProfileId();
-    return events.map(event => this.createEventSummary(event, userProfileId));
+    return applyEventFilter(events.map(event => this.createEventSummary(event, userProfileId)), filter);
   }
 
   async getEventById(eventId: string, includeMembers: boolean = false) {
@@ -124,10 +134,10 @@ export class SpondCore {
     return event;
   }
 
-  async getUpcomingEvents(maxResults: number = 20, addProfileInfo: boolean = false) {
+  async getUpcomingEvents(maxResults: number = 20, addProfileInfo: boolean = false, filter: EventFilter = {}) {
     const events = await this.spondClient.getUpcomingEvents(maxResults, addProfileInfo);
     const userProfileId = await this.resolveUserProfileId();
-    return events.map(event => this.createEventSummary(event, userProfileId));
+    return applyEventFilter(events.map(event => this.createEventSummary(event, userProfileId)), filter);
   }
 
   async searchEvents(searchTerm: string, maxResults: number = 50) {
@@ -437,24 +447,52 @@ export class SpondCore {
     };
   }
 
-  async acceptEvent(eventId: string, memberId: string) {
+  /**
+   * Accept for `memberId`, or — when omitted — for the single member the caller
+   * is guardian for in the event's group. Returns the memberId used.
+   */
+  async acceptEvent(eventId: string, memberId?: string): Promise<string> {
+    const resolved = memberId ?? (await this.resolveEventMember(eventId)).memberId;
     try {
-      await this.spondClient.sendEventResponse(eventId, memberId, true);
+      await this.spondClient.sendEventResponse(eventId, resolved, true);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       throw new CoreError(CoreErrorCode.InternalError,
         `Failed to accept event: ${describeEventResponseError(msg)}`);
     }
+    return resolved;
   }
 
-  async declineEvent(eventId: string, memberId: string) {
+  /** The managed member an eventId-only accept/decline resolves to; errors on 0 or >1 candidates. */
+  async resolveEventMember(eventId: string): Promise<EventMember> {
+    const event = await this.spondClient.getEventById(eventId);
+    if (!event) {
+      throw new CoreError(CoreErrorCode.InvalidParams, `Event ${eventId} not found`);
+    }
+    const userProfileId = await this.resolveUserProfileId();
+    const candidates = userProfileId ? resolveEventMembers(event, userProfileId) : [];
+    if (candidates.length === 1) {
+      return candidates[0];
+    }
+    if (candidates.length === 0) {
+      throw new CoreError(CoreErrorCode.InvalidParams,
+        `No member you are guardian for is in this event's group (${event.recipients?.group?.name ?? 'unknown group'}) — pass a memberId explicitly.`);
+    }
+    const list = candidates.map(c => `${c.firstName} (${c.memberId}, ${c.attendanceStatus})`).join(', ');
+    throw new CoreError(CoreErrorCode.InvalidParams,
+      `Several members you are guardian for are in this event's group — pass one memberId: ${list}`);
+  }
+
+  async declineEvent(eventId: string, memberId?: string): Promise<string> {
+    const resolved = memberId ?? (await this.resolveEventMember(eventId)).memberId;
     try {
-      await this.spondClient.sendEventResponse(eventId, memberId, false);
+      await this.spondClient.sendEventResponse(eventId, resolved, false);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       throw new CoreError(CoreErrorCode.InternalError,
         `Failed to decline event: ${describeEventResponseError(msg)}`);
     }
+    return resolved;
   }
 
   getToolDefinitions(): ToolDefinition[] {
@@ -561,6 +599,11 @@ export class SpondCore {
             addProfileInfo: {
               type: 'boolean',
               description: 'Include profile information',
+              default: false
+            },
+            needsResponse: {
+              type: 'boolean',
+              description: 'Only events that actually need a response: registrationStatus "open" AND some member you are guardian for is "unanswered". Use this instead of counting unanswered events — most unanswered events are "pending" (invite not sent yet) and cannot be answered.',
               default: false
             }
           }
@@ -924,7 +967,7 @@ export class SpondCore {
       },
       {
         name: 'accept_event',
-        description: `Accept a Spond event for a specific member. IMPORTANT: Check the event's registrationStatus first — ${REGISTRATION_STATUS_EXPLANATION} Use "get event --include-members" to find the memberId from recipients.group.members[].`,
+        description: `Accept a Spond event. memberId is optional: when omitted, the single member you are guardian for in the event's group is used (error listing candidates if there are several — pick one from the event's "members" array). IMPORTANT: Check the event's registrationStatus first — ${REGISTRATION_STATUS_EXPLANATION}`,
         annotations: IDEMPOTENT_MUTATION,
         inputSchema: {
           type: 'object',
@@ -935,15 +978,15 @@ export class SpondCore {
             },
             memberId: {
               type: 'string',
-              description: 'The member ID to respond for (from recipients.group.members[].id)'
+              description: 'Optional. The member ID to respond for — from the event summary\'s members[].memberId. Omit when you manage exactly one member in the group.'
             }
           },
-          required: ['eventId', 'memberId']
+          required: ['eventId']
         }
       },
       {
         name: 'decline_event',
-        description: `Decline a Spond event for a specific member. IMPORTANT: Check the event's registrationStatus first — ${REGISTRATION_STATUS_EXPLANATION} Use "get event --include-members" to find the memberId from recipients.group.members[].`,
+        description: `Decline a Spond event. memberId is optional: when omitted, the single member you are guardian for in the event's group is used (error listing candidates if there are several — pick one from the event's "members" array). IMPORTANT: Check the event's registrationStatus first — ${REGISTRATION_STATUS_EXPLANATION}`,
         annotations: IDEMPOTENT_MUTATION,
         inputSchema: {
           type: 'object',
@@ -954,10 +997,10 @@ export class SpondCore {
             },
             memberId: {
               type: 'string',
-              description: 'The member ID to respond for (from recipients.group.members[].id)'
+              description: 'Optional. The member ID to respond for — from the event summary\'s members[].memberId. Omit when you manage exactly one member in the group.'
             }
           },
-          required: ['eventId', 'memberId']
+          required: ['eventId']
         }
       }
     ];
@@ -1002,11 +1045,12 @@ export class SpondCore {
     try {
       switch (toolName) {
         case 'get_events': {
-          const { query, groupName, maxResults, ...rest } = params as SpondEventsQueryParams & { query?: string; groupName?: string; maxResults?: number };
+          const { query, groupName, maxResults, needsResponse, ...rest } = params as SpondEventsQueryParams & { query?: string; groupName?: string; maxResults?: number; needsResponse?: boolean };
           const limit = maxResults ?? 20;
+          const filter: EventFilter = { needsResponse };
           const { items, truncated } = groupName
-            ? await this.withTruncationCheck(scanLimit => this.getEventsByGroup(groupName, scanLimit, rest), limit)
-            : await this.withTruncationCheck(scanLimit => this.getEvents({ ...rest, max: scanLimit }), limit);
+            ? await this.withTruncationCheck(async scanLimit => applyEventFilter(await this.getEventsByGroup(groupName, scanLimit, rest), filter), limit)
+            : await this.withTruncationCheck(scanLimit => this.getEvents({ ...rest, max: scanLimit }, filter), limit);
           return {
             data: applyQuery(items, query),
             type: ToolCallResultType.Success,
@@ -1029,12 +1073,13 @@ export class SpondCore {
         }
 
         case 'get_upcoming_events': {
-          const { maxResults = 20, addProfileInfo = false } = params as { 
+          const { maxResults = 20, addProfileInfo = false, needsResponse = false } = params as { 
             maxResults?: number; 
             addProfileInfo?: boolean; 
+            needsResponse?: boolean;
           };
           return {
-            data: await this.getUpcomingEvents(maxResults, addProfileInfo),
+            data: await this.getUpcomingEvents(maxResults, addProfileInfo, { needsResponse }),
             type: ToolCallResultType.Success
           };
         }
@@ -1231,21 +1276,23 @@ export class SpondCore {
         }
 
         case 'accept_event': {
-          const { eventId, memberId } = params as { eventId: string; memberId: string };
-          requireParams(params, 'eventId', 'memberId');
-          await this.acceptEvent(eventId, memberId);
+          const { eventId, memberId } = params as { eventId: string; memberId?: string };
+          requireParams(params, 'eventId');
+          const member = memberId ? undefined : await this.resolveEventMember(eventId);
+          const used = await this.acceptEvent(eventId, memberId ?? member!.memberId);
           return {
-            data: { message: `Event ${eventId} accepted for member ${memberId}` },
+            data: { message: `Event ${eventId} accepted for member ${used}${member ? ` (${member.firstName})` : ''}` },
             type: ToolCallResultType.Success
           };
         }
 
         case 'decline_event': {
-          const { eventId, memberId } = params as { eventId: string; memberId: string };
-          requireParams(params, 'eventId', 'memberId');
-          await this.declineEvent(eventId, memberId);
+          const { eventId, memberId } = params as { eventId: string; memberId?: string };
+          requireParams(params, 'eventId');
+          const member = memberId ? undefined : await this.resolveEventMember(eventId);
+          const used = await this.declineEvent(eventId, memberId ?? member!.memberId);
           return {
-            data: { message: `Event ${eventId} declined for member ${memberId}` },
+            data: { message: `Event ${eventId} declined for member ${used}${member ? ` (${member.firstName})` : ''}` },
             type: ToolCallResultType.Success
           };
         }
@@ -1340,34 +1387,11 @@ export class SpondCore {
       throw new Error('Event is undefined or null');
     }
 
-    let childAttendanceStatus: AttendanceStatus | undefined;
+    // Members the caller is guardian for, with each one's own response, read
+    // from the event payload itself (authoritative per event, no cache).
+    const members: EventMember[] = userProfileId && event.responses ? resolveEventMembers(event, userProfileId) : [];
+    const childAttendanceStatus: AttendanceStatus | undefined = aggregateAttendanceStatus(members);
 
-    if (userProfileId && event.responses) {
-      const userChildren = event.recipients?.group?.members?.filter(member => 
-        member.guardians?.some(guardian => guardian.profile?.id === userProfileId)
-      ) || [];
-      
-      if (userChildren.length > 0) {
-        const childIds = userChildren.map(child => child.id);
-        const hasAccepted = childIds.some(id => event.responses?.acceptedIds?.includes(id));
-        const hasDeclined = childIds.some(id => event.responses?.declinedIds?.includes(id));
-        const hasWaitlisted = childIds.some(id => event.responses?.waitinglistIds?.includes(id));
-        const hasUnconfirmed = childIds.some(id => event.responses?.unconfirmedIds?.includes(id));
-        
-        if (hasAccepted) {
-          childAttendanceStatus = AttendanceStatus.ACCEPTED;
-        } else if (hasDeclined) {
-          childAttendanceStatus = AttendanceStatus.DECLINED;
-        } else if (hasWaitlisted) {
-          childAttendanceStatus = AttendanceStatus.WAITLISTED;
-        } else if (hasUnconfirmed) {
-          childAttendanceStatus = AttendanceStatus.UNCONFIRMED;
-        } else {
-          childAttendanceStatus = AttendanceStatus.UNANSWERED;
-        }
-      }
-    }
-    
     const registrationStatus = calculateRegistrationStatus(event);
     
     const summary = {
@@ -1381,6 +1405,8 @@ export class SpondCore {
       description: event.description?.length > 50 ? event.description.substring(0, 50) + '...' : (event.description || 'No description'),
       registrationStatus,
       inviteTime: event.inviteTime,
+      members,
+      needsResponse: eventNeedsResponse(registrationStatus, members),
       ...(event.cancelled ? { cancelledReason: event.cancelledReason } : {})
     };
 

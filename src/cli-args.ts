@@ -2,9 +2,9 @@ import docopt from 'docopt';
 import { SpondEventsQueryParams, SpondPostsQueryParams } from './domain-types.js';
 
 export type CliCommand =
-  | { command: 'getEvents'; params: SpondEventsQueryParams }
+  | { command: 'getEvents'; params: SpondEventsQueryParams; needsResponse?: boolean }
   | { command: 'getEventById'; eventId: string; includeMembers: boolean }
-  | { command: 'getUpcomingEvents'; maxResults?: number }
+  | { command: 'getUpcomingEvents'; maxResults?: number; needsResponse?: boolean }
   | { command: 'searchEvents'; searchTerm: string; maxResults?: number }
   | { command: 'searchAll'; searchTerm: string; maxResults?: number }
   | { command: 'getLatest'; maxResults?: number; fullChats: boolean }
@@ -20,8 +20,8 @@ export type CliCommand =
   | { command: 'getGroupFiles'; groupId: string }
   | { command: 'getGroupFile'; fileUrl: string; groupId: string; filePath: string }
   | { command: 'getAttachment'; url: string; groupId: string; filePath: string }
-  | { command: 'acceptEvent'; eventId: string; memberId: string }
-  | { command: 'declineEvent'; eventId: string; memberId: string }
+  | { command: 'acceptEvent'; eventId: string; memberId?: string }
+  | { command: 'declineEvent'; eventId: string; memberId?: string }
   | { command: 'convertPdfToText'; inputPath: string; outputPath: string }
   | { command: 'convertDocxToText'; inputPath: string; outputPath: string }
   | { command: 'convertXlsxToText'; inputPath: string; outputPath: string }
@@ -38,9 +38,9 @@ Usage:
   spond-mcli latest [--max <n>] [--full-chats]
   spond-mcli search <searchTerm> [--max <n>]
   spond-mcli search-files <searchTerm> [--group <groupName>] [--content] [--max <n>]
-  spond-mcli events [--max <n>] [--include-comments] [--include-hidden] [--order <order>] [--group-id <id>] [--min-end-timestamp <ts>] [--max-end-timestamp <ts>]
+  spond-mcli events [--max <n>] [--include-comments] [--include-hidden] [--order <order>] [--group-id <id>] [--min-end-timestamp <ts>] [--max-end-timestamp <ts>] [--needs-response]
   spond-mcli event <eventId> [--include-members]
-  spond-mcli upcoming [--max <n>]
+  spond-mcli upcoming [--max <n>] [--needs-response]
   spond-mcli search-events <searchTerm> [--max <n>]
   spond-mcli events-by-group <groupName> [--max <n>]
   spond-mcli posts [--max <n>] [--type <type>] [--group-id <id>] [--include-read-status]
@@ -53,8 +53,8 @@ Usage:
   spond-mcli group-files <groupId>
   spond-mcli group-file <fileUrl> <groupId> <filePath>
   spond-mcli attachment <url> <groupId> <filePath>
-  spond-mcli accept-event <eventId> <memberId>
-  spond-mcli decline-event <eventId> <memberId>
+  spond-mcli accept-event <eventId> [<memberId>]
+  spond-mcli decline-event <eventId> [<memberId>]
   spond-mcli my-members
   spond-mcli pdf-to-text <inputPath> <outputPath>
   spond-mcli docx-to-text <inputPath> <outputPath>
@@ -157,6 +157,8 @@ Config dir:
 Options:
   --config-dir <dir>         Use <dir> for tokens.json/members.json instead of
                               ~/.config/spond (or $SPOND_CONFIG_DIR)
+  --needs-response           Only events that are open AND unanswered by a
+                              member you are guardian for (needsResponse=true)
   --browser                  Log in via a browser window instead of email/password
                               (needed for accounts with 2FA enabled)
   --username <email>         Spond email for non-interactive login (overrides SPOND_USERNAME)
@@ -176,23 +178,30 @@ Options:
   --type <type>              Post type (PLAIN, POLL, PAYMENT)
   --include-read-status      Include read status
 
+Members and responses:
+  Every event summary (upcoming, events, search, latest) carries
+  "members": the members of that event's group you are guardian for,
+  each with its own attendanceStatus:
+    "members": [{"memberId": "...", "firstName": "Andreas",
+                 "attendanceStatus": "unanswered"}]
+  It is an array (two kids can share a group) and empty for groups you
+  are in as an adult. It comes from the event itself, not a cache, so it
+  survives season/age-group renames. The top-level attendanceStatus is
+  the aggregate across those members (kept for compatibility).
+
+  "needsResponse" is true only when registrationStatus is "open" AND a
+  member is "unanswered". Filter on it with --needs-response (upcoming,
+  events). Do not count raw "unanswered" events — most are "pending",
+  i.e. the invite has not been sent yet and cannot be answered.
+
 Accept/Decline an event:
-  To accept or decline an event you need the eventId and memberId.
-  The memberId is the ID of the member in the event's recipient group
-  (typically your child if you are a guardian).
-
-  Note: A person's memberId varies per group — the same person will
-  have different memberIds in different groups.
-
-  1. Find the event:     spond-mcli upcoming
-  2. Get memberIds:      spond-mcli my-members (everyone you're a guardian
-                          for, across all groups — faster than digging
-                          through event details). Cached to
-                          members.json in the config dir for 5 minutes,
-                          so repeated calls don't hit the API. Or:
-                          spond-mcli event <eventId> --include-members
-  3. Accept or decline:   spond-mcli accept-event <eventId> <memberId>
-                          spond-mcli decline-event <eventId> <memberId>
+  spond-mcli accept-event <eventId>            # memberId inferred
+  spond-mcli decline-event <eventId> <memberId>
+  Without a memberId the single member you are guardian for in the
+  event's group is used. If there are several, the command fails and
+  lists them — pick the memberId from the event's "members" array.
+  Note: a person's memberId varies per group. spond-mcli my-members
+  lists all your managed members across groups (cached 5 minutes).
 `;
 
 export { USAGE };
@@ -252,7 +261,7 @@ export function parseArgs(argv: string[]): CliCommand | null {
     if (args['--group-id']) params.groupId = args['--group-id'] as string;
     if (args['--min-end-timestamp']) params.minEndTimestamp = args['--min-end-timestamp'] as string;
     if (args['--max-end-timestamp']) params.maxEndTimestamp = args['--max-end-timestamp'] as string;
-    return { command: 'getEvents', params };
+    return { command: 'getEvents', params, ...(args['--needs-response'] ? { needsResponse: true } : {}) };
   }
 
   if (args['event']) {
@@ -266,7 +275,8 @@ export function parseArgs(argv: string[]): CliCommand | null {
   if (args['upcoming']) {
     return {
       command: 'getUpcomingEvents',
-      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {})
+      ...(args['--max'] ? { maxResults: parsePositiveInt(args['--max'] as string, '--max') } : {}),
+      ...(args['--needs-response'] ? { needsResponse: true } : {})
     };
   }
 
@@ -386,7 +396,7 @@ export function parseArgs(argv: string[]): CliCommand | null {
     return {
       command: 'acceptEvent',
       eventId: args['<eventId>'] as string,
-      memberId: args['<memberId>'] as string
+      memberId: (args['<memberId>'] as string | null) ?? undefined
     };
   }
 
@@ -394,7 +404,7 @@ export function parseArgs(argv: string[]): CliCommand | null {
     return {
       command: 'declineEvent',
       eventId: args['<eventId>'] as string,
-      memberId: args['<memberId>'] as string
+      memberId: (args['<memberId>'] as string | null) ?? undefined
     };
   }
 

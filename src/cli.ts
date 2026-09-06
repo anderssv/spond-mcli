@@ -76,13 +76,13 @@ type ApiCommand = Exclude<CliCommand, { command: 'login' } | { command: 'refresh
 async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data: unknown; notFound?: boolean }> {
   switch (cmd.command) {
     case 'getEvents':
-      return { data: await core.getEvents(cmd.params) };
+      return { data: await core.getEvents(cmd.params, { needsResponse: cmd.needsResponse }) };
     case 'getEventById': {
       const event = await core.getEventById(cmd.eventId, cmd.includeMembers);
       return { data: event, notFound: !event };
     }
     case 'getUpcomingEvents':
-      return { data: await core.getUpcomingEvents(cmd.maxResults) };
+      return { data: await core.getUpcomingEvents(cmd.maxResults, false, { needsResponse: cmd.needsResponse }) };
     case 'searchEvents':
       return { data: await core.searchEvents(cmd.searchTerm, cmd.maxResults) };
     case 'searchAll':
@@ -115,12 +115,14 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
       return { data: { message: await core.getGroupFile(cmd.fileUrl, cmd.groupId, cmd.filePath) } };
     case 'getAttachment':
       return { data: { message: await core.getAttachment(cmd.url, cmd.groupId, cmd.filePath) } };
-    case 'acceptEvent':
-      await core.acceptEvent(cmd.eventId, cmd.memberId);
-      return { data: { message: `Event ${cmd.eventId} accepted for member ${cmd.memberId}` } };
-    case 'declineEvent':
-      await core.declineEvent(cmd.eventId, cmd.memberId);
-      return { data: { message: `Event ${cmd.eventId} declined for member ${cmd.memberId}` } };
+    case 'acceptEvent': {
+      const memberId = await core.acceptEvent(cmd.eventId, cmd.memberId);
+      return { data: { message: `Event ${cmd.eventId} accepted for member ${memberId}` } };
+    }
+    case 'declineEvent': {
+      const memberId = await core.declineEvent(cmd.eventId, cmd.memberId);
+      return { data: { message: `Event ${cmd.eventId} declined for member ${memberId}` } };
+    }
     case 'convertPdfToText':
       return { data: { message: await core.convertPdfToText(cmd.inputPath, cmd.outputPath) } };
     case 'convertDocxToText':

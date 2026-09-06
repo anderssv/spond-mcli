@@ -171,6 +171,34 @@ Add to your MCP client configuration (e.g., Claude Desktop):
 }
 ```
 
+### Members, responses, and `--needs-response`
+
+Every event summary carries `members`: the members of that event's group you
+are guardian for, each with their own response — read from the event itself,
+so it doesn't break when an age-group is renamed at season start:
+
+```json
+"members": [{ "memberId": "F051B04C…", "firstName": "Andreas", "attendanceStatus": "unanswered" }],
+"needsResponse": true
+```
+
+It's an array (two kids can share a group) and empty for groups you're in as
+an adult. `needsResponse` is true only when `registrationStatus` is `open`
+**and** a member is `unanswered` — most unanswered events are `pending`
+(invite not sent yet) and can't be answered, so filter on this rather than on
+`attendanceStatus`:
+
+```sh
+spond-mcli upcoming --needs-response
+spond-mcli accept-event <eventId>              # memberId inferred when you manage one member in the group
+spond-mcli decline-event <eventId> <memberId>  # explicit, e.g. when two kids share the group
+```
+
+With several candidates the command fails and lists them; pick the
+`memberId` from the event's `members`. The MCP tools mirror this
+(`needsResponse` param on `get_events`/`get_upcoming_events`, optional
+`memberId` on `accept_event`/`decline_event`).
+
 To use mock data, or a token not already saved to `~/.config/spond/tokens.json`,
 set `SPOND_TOKEN` explicitly:
 ```json

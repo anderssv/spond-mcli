@@ -13,6 +13,8 @@ export class SpondClientFake implements ISpondClient {
   private shouldFailNextCall = false;
   private nextErrorMessage = 'Network error';
   private readonly userProfileId: string | undefined;
+  /** Test hook: every sendEventResponse call, in order. */
+  readonly sentResponses: Array<{ eventId: string; memberId: string; accepted: boolean }> = [];
   private fileContents = new Map<string, string>();
 
   constructor(userProfileId?: string) {
@@ -264,8 +266,9 @@ export class SpondClientFake implements ISpondClient {
     return (this.chatMessages.get(chatId) ?? []).slice(0, maxResults);
   }
 
-  async sendEventResponse(_eventId: string, _memberId: string, _accepted: boolean): Promise<void> {
+  async sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void> {
     this.throwIfShouldFail();
+    this.sentResponses.push({ eventId, memberId, accepted });
   }
 
   async fetchAttachmentToFile(url: string, filePath: string, _groupId: string): Promise<string> {

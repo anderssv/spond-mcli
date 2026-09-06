@@ -1,4 +1,4 @@
-import type { SpondGroup, SpondPost } from './domain-types.js';
+import type { SpondEvent, SpondGroup, SpondPost } from './domain-types.js';
 
 export function matchesSearchTerm(post: SpondPost, searchTerm: string): boolean {
   const haystack = [
@@ -158,6 +158,52 @@ export enum RegistrationStatus {
   OPEN = 'open',
   CLOSED = 'closed',
   CANCELLED = 'cancelled'
+}
+
+/** A member the caller is guardian for, as seen on one event, with that member's own response. */
+export interface EventMember {
+  memberId: string;
+  firstName: string;
+  attendanceStatus: AttendanceStatus;
+}
+
+export function memberAttendanceStatus(memberId: string, responses: SpondEvent['responses']): AttendanceStatus {
+  if (responses?.acceptedIds?.includes(memberId)) return AttendanceStatus.ACCEPTED;
+  if (responses?.declinedIds?.includes(memberId)) return AttendanceStatus.DECLINED;
+  if (responses?.waitinglistIds?.includes(memberId)) return AttendanceStatus.WAITLISTED;
+  if (responses?.unconfirmedIds?.includes(memberId)) return AttendanceStatus.UNCONFIRMED;
+  return AttendanceStatus.UNANSWERED;
+}
+
+/**
+ * The members of this event's group that the caller is guardian for, each with
+ * their own attendance status. Read straight off the event payload
+ * (recipients.group.members[].guardians + responses), so it is authoritative
+ * per event and needs no cache. Empty for groups where the caller manages
+ * nobody (e.g. groups they are in as an adult).
+ */
+export function resolveEventMembers(event: SpondEvent, myProfileId: string): EventMember[] {
+  const members = event.recipients?.group?.members ?? [];
+  return members
+    .filter(member => member.guardians?.some(guardian => guardian.profile?.id === myProfileId))
+    .map(member => ({
+      memberId: member.id,
+      firstName: member.firstName,
+      attendanceStatus: memberAttendanceStatus(member.id, event.responses)
+    }));
+}
+
+/** An event needs a response when it is open AND at least one managed member has not answered. */
+export function eventNeedsResponse(registrationStatus: RegistrationStatus, members: EventMember[]): boolean {
+  return registrationStatus === RegistrationStatus.OPEN
+    && members.some(member => member.attendanceStatus === AttendanceStatus.UNANSWERED);
+}
+
+/** Aggregate status across managed members (first match wins): accepted > declined > waitlisted > unconfirmed > unanswered. */
+export function aggregateAttendanceStatus(members: EventMember[]): AttendanceStatus | undefined {
+  if (members.length === 0) return undefined;
+  const order = [AttendanceStatus.ACCEPTED, AttendanceStatus.DECLINED, AttendanceStatus.WAITLISTED, AttendanceStatus.UNCONFIRMED];
+  return order.find(status => members.some(m => m.attendanceStatus === status)) ?? AttendanceStatus.UNANSWERED;
 }
 
 // Shared across the CLI's agent help text and the MCP accept_event/decline_event

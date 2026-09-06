@@ -434,3 +434,21 @@ describe('isHelpFlag', () => {
     expect(isHelpFlag([])).toBe(false);
   });
 });
+
+describe('needs-response filter and optional memberId', () => {
+  it('"upcoming --needs-response" sets needsResponse', () => {
+    expect(parseArgs(['upcoming', '--needs-response'])).toEqual({ command: 'getUpcomingEvents', needsResponse: true });
+  });
+
+  it('"events --needs-response" sets needsResponse alongside params', () => {
+    expect(parseArgs(['events', '--max', '3', '--needs-response'])).toEqual({ command: 'getEvents', params: { max: 3 }, needsResponse: true });
+  });
+
+  it('"accept-event <eventId>" without memberId leaves memberId undefined', () => {
+    expect(parseArgs(['accept-event', 'evt-1'])).toEqual({ command: 'acceptEvent', eventId: 'evt-1', memberId: undefined });
+  });
+
+  it('"decline-event <eventId>" without memberId leaves memberId undefined', () => {
+    expect(parseArgs(['decline-event', 'evt-1'])).toEqual({ command: 'declineEvent', eventId: 'evt-1', memberId: undefined });
+  });
+});

@@ -204,10 +204,10 @@ describe('MCP Tool Capabilities for Users', () => {
       ).rejects.toThrow('eventId is required');
     });
 
-    test('should require memberId for accept_event', async () => {
+    test('accept_event without memberId fails clearly when the event is unknown', async () => {
       await expect(
         core.processToolCall('accept_event', { eventId: 'evt-1' })
-      ).rejects.toThrow('memberId is required');
+      ).rejects.toThrow(/not found/);
     });
 
     test('should hint about registration status when accept fails', async () => {
