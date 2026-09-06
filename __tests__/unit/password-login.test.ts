@@ -5,7 +5,8 @@ jest.mock('node-fetch', () => ({
   default: jest.fn()
 }));
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, readdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, readdirSync } from 'fs';
+import { writeStoredTokens, readStoredTokens } from '../../src/token-config.js';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { extractAccessToken, extractRefreshToken } from '../../src/domain-logic.js';
@@ -139,7 +140,7 @@ describe('performPasswordLogin', () => {
     await performPasswordLogin('me@example.com', 'hunter2', path, fn);
 
     expect(existsSync(path)).toBe(true);
-    expect(readFileSync(path, 'utf-8')).toBe(token);
+    expect(readStoredTokens(path)?.token).toBe(token);
     expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
@@ -151,25 +152,23 @@ describe('performPasswordLogin', () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  test('also saves the refreshToken to the refresh token file when present in the login response', async () => {
+  test('also saves the refreshToken in the same tokens.json when present in the login response', async () => {
     const token = 'a'.repeat(40);
     const { fn } = stubFetch({ accessToken: { token }, refreshToken: { token: 'the-refresh-token' } });
-    const tokenPath = newTempTokenPath();
-    const refreshTokenPath = tokenPath + '-refresh';
+    const path = newTempTokenPath();
 
-    await performPasswordLogin('me@example.com', 'hunter2', tokenPath, fn, refreshTokenPath);
+    await performPasswordLogin('me@example.com', 'hunter2', path, fn);
 
-    expect(readFileSync(refreshTokenPath, 'utf-8')).toBe('the-refresh-token');
+    expect(readStoredTokens(path)).toEqual({ token, refreshToken: 'the-refresh-token' });
   });
 
   test('does not fail when refreshToken is absent from the login response', async () => {
     const token = 'a'.repeat(40);
     const { fn } = stubFetch({ accessToken: { token } });
-    const tokenPath = newTempTokenPath();
-    const refreshTokenPath = tokenPath + '-refresh';
+    const path = newTempTokenPath();
 
-    await expect(performPasswordLogin('me@example.com', 'hunter2', tokenPath, fn, refreshTokenPath)).resolves.toBe(token);
-    expect(existsSync(refreshTokenPath)).toBe(false);
+    await expect(performPasswordLogin('me@example.com', 'hunter2', path, fn)).resolves.toBe(token);
+    expect(readStoredTokens(path)).toEqual({ token });
   });
 });
 
@@ -224,10 +223,10 @@ describe('exchangeRefreshToken', () => {
 describe('performTokenRefresh', () => {
   const tempPaths: string[] = [];
 
-  function newTempTokenPaths(): { tokenPath: string; refreshTokenPath: string } {
+  function newTempTokensFile(): string {
     const dir = mkdtempSync(join(tmpdir(), 'spond-token-refresh-'));
     tempPaths.push(dir);
-    return { tokenPath: join(dir, 'token'), refreshTokenPath: join(dir, 'refresh-token') };
+    return join(dir, 'tokens.json');
   }
 
   afterEach(() => {
@@ -250,50 +249,51 @@ describe('performTokenRefresh', () => {
 
   test('posts the refresh token to the refresh endpoint', async () => {
     const { captured, fn } = stubFetch({ accessToken: { token: 'a'.repeat(40) }, refreshToken: { token: 'new-refresh' } });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+    const file = newTempTokensFile();
 
-    await performTokenRefresh('old-refresh-token', tokenPath, refreshTokenPath, fn);
+    await performTokenRefresh('old-refresh-token', file, fn);
 
     expect(captured[0].url).toBe('https://api.spond.com/core/v1/auth2/login/refresh');
     expect(JSON.parse(captured[0].options.body)).toEqual({ value: 'old-refresh-token' });
   });
 
-  test('saves the new access token to the token file', async () => {
+  test('saves the new access and refresh token to tokens.json', async () => {
     const token = 'a'.repeat(40);
-    const { fn } = stubFetch({ accessToken: { token }, refreshToken: { token: 'new-refresh' } });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+    const { fn } = stubFetch({ accessToken: { token }, refreshToken: { token: 'new-refresh-token' } });
+    const file = newTempTokensFile();
 
-    await performTokenRefresh('old-refresh-token', tokenPath, refreshTokenPath, fn);
+    await performTokenRefresh('old-refresh-token', file, fn);
 
-    expect(readFileSync(tokenPath, 'utf-8')).toBe(token);
+    expect(readStoredTokens(file)).toEqual({ token, refreshToken: 'new-refresh-token' });
   });
 
-  test('saves the new refresh token to the refresh token file', async () => {
-    const { fn } = stubFetch({ accessToken: { token: 'a'.repeat(40) }, refreshToken: { token: 'new-refresh-token' } });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+  test('keeps the existing refresh token when the response has none', async () => {
+    const token = 'a'.repeat(40);
+    const { fn } = stubFetch({ accessToken: { token } });
+    const file = newTempTokensFile();
+    writeStoredTokens({ token: 'old'.repeat(10), refreshToken: 'old-refresh-token' }, file);
 
-    await performTokenRefresh('old-refresh-token', tokenPath, refreshTokenPath, fn);
+    await performTokenRefresh('old-refresh-token', file, fn);
 
-    expect(readFileSync(refreshTokenPath, 'utf-8')).toBe('new-refresh-token');
+    expect(readStoredTokens(file)).toEqual({ token, refreshToken: 'old-refresh-token' });
   });
 
   test('returns the new access token', async () => {
     const token = 'a'.repeat(40);
     const { fn } = stubFetch({ accessToken: { token }, refreshToken: { token: 'new-refresh' } });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+    const file = newTempTokensFile();
 
-    const result = await performTokenRefresh('old-refresh-token', tokenPath, refreshTokenPath, fn);
+    const result = await performTokenRefresh('old-refresh-token', file, fn);
 
     expect(result).toBe(token);
   });
 
-  test('throws and does not write files when the response has no accessToken', async () => {
+  test('throws and does not write the file when the response has no accessToken', async () => {
     const { fn } = stubFetch({ error: 'invalid_grant', errorKey: 'refreshTokenExpired' });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+    const file = newTempTokensFile();
 
-    await expect(performTokenRefresh('old-refresh-token', tokenPath, refreshTokenPath, fn)).rejects.toThrow(/refreshTokenExpired/);
-    expect(existsSync(tokenPath)).toBe(false);
-    expect(existsSync(refreshTokenPath)).toBe(false);
+    await expect(performTokenRefresh('old-refresh-token', file, fn)).rejects.toThrow(/refreshTokenExpired/);
+    expect(existsSync(file)).toBe(false);
   });
 });
 
@@ -307,10 +307,10 @@ describe('refreshTokenFileIfExpiring', () => {
     return Buffer.from(jwt).toString('base64');
   }
 
-  function newTempTokenPaths(): { tokenPath: string; refreshTokenPath: string } {
+  function newTempTokensFile(): string {
     const dir = mkdtempSync(join(tmpdir(), 'spond-refresh-if-expiring-'));
     tempPaths.push(dir);
-    return { tokenPath: join(dir, 'token'), refreshTokenPath: join(dir, 'refresh-token') };
+    return join(dir, 'tokens.json');
   }
 
   afterEach(() => {
@@ -331,60 +331,55 @@ describe('refreshTokenFileIfExpiring', () => {
     return { captured, fn };
   }
 
-  test('does nothing when no refresh-token file exists', async () => {
+  test('does nothing when no refresh token is stored', async () => {
     const { captured, fn } = stubFetch({});
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
+    const file = newTempTokensFile();
     const expiredToken = makeToken({ exp: 1 });
-    writeFileSync(tokenPath, expiredToken);
+    writeStoredTokens({ token: expiredToken }, file);
 
-    await refreshTokenFileIfExpiring(tokenPath, refreshTokenPath, fn, 30 * 60 * 1000, new Date());
+    await refreshTokenFileIfExpiring(file, fn, 30 * 60 * 1000, new Date());
 
     expect(captured.length).toBe(0);
-    expect(readFileSync(tokenPath, 'utf-8')).toBe(expiredToken);
+    expect(readStoredTokens(file)).toEqual({ token: expiredToken });
   });
 
   test('does nothing when the token is not expiring soon', async () => {
     const now = new Date('2026-08-19T12:00:00Z');
     const freshToken = makeToken({ exp: (now.getTime() + 24 * 60 * 60 * 1000) / 1000 });
     const { captured, fn } = stubFetch({});
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
-    writeFileSync(tokenPath, freshToken);
-    writeFileSync(refreshTokenPath, 'a-refresh-token');
+    const file = newTempTokensFile();
+    writeStoredTokens({ token: freshToken, refreshToken: 'a-refresh-token' }, file);
 
-    await refreshTokenFileIfExpiring(tokenPath, refreshTokenPath, fn, 30 * 60 * 1000, now);
+    await refreshTokenFileIfExpiring(file, fn, 30 * 60 * 1000, now);
 
     expect(captured.length).toBe(0);
-    expect(readFileSync(tokenPath, 'utf-8')).toBe(freshToken);
+    expect(readStoredTokens(file)?.token).toBe(freshToken);
   });
 
-  test('refreshes and saves the new token when it is expiring soon', async () => {
+  test('refreshes and saves the new tokens when the access token is expiring soon', async () => {
     const now = new Date('2026-08-19T12:00:00Z');
     const expiringToken = makeToken({ exp: (now.getTime() + 60_000) / 1000 });
     const newToken = 'b'.repeat(40);
     const { captured, fn } = stubFetch({ accessToken: { token: newToken }, refreshToken: { token: 'new-refresh' } });
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
-    writeFileSync(tokenPath, expiringToken);
-    writeFileSync(refreshTokenPath, 'a-refresh-token');
+    const file = newTempTokensFile();
+    writeStoredTokens({ token: expiringToken, refreshToken: 'a-refresh-token' }, file);
 
-    await refreshTokenFileIfExpiring(tokenPath, refreshTokenPath, fn, 30 * 60 * 1000, now);
+    await refreshTokenFileIfExpiring(file, fn, 30 * 60 * 1000, now);
 
     expect(captured.length).toBe(1);
     expect(JSON.parse(captured[0].options.body)).toEqual({ value: 'a-refresh-token' });
-    expect(readFileSync(tokenPath, 'utf-8')).toBe(newToken);
-    expect(readFileSync(refreshTokenPath, 'utf-8')).toBe('new-refresh');
+    expect(readStoredTokens(file)).toEqual({ token: newToken, refreshToken: 'new-refresh' });
   });
 
-  test('leaves the old token in place if the refresh call fails', async () => {
+  test('leaves the old tokens in place if the refresh call fails', async () => {
     const now = new Date('2026-08-19T12:00:00Z');
     const expiringToken = makeToken({ exp: (now.getTime() + 60_000) / 1000 });
     const { fn } = stubFetch({ error: 'invalid_grant', errorKey: 'refreshTokenExpired' }, false);
-    const { tokenPath, refreshTokenPath } = newTempTokenPaths();
-    writeFileSync(tokenPath, expiringToken);
-    writeFileSync(refreshTokenPath, 'a-refresh-token');
+    const file = newTempTokensFile();
+    writeStoredTokens({ token: expiringToken, refreshToken: 'a-refresh-token' }, file);
 
-    await expect(refreshTokenFileIfExpiring(tokenPath, refreshTokenPath, fn, 30 * 60 * 1000, now)).resolves.toBeUndefined();
+    await expect(refreshTokenFileIfExpiring(file, fn, 30 * 60 * 1000, now)).resolves.toBeUndefined();
 
-    expect(readFileSync(tokenPath, 'utf-8')).toBe(expiringToken);
-    expect(readFileSync(refreshTokenPath, 'utf-8')).toBe('a-refresh-token');
+    expect(readStoredTokens(file)).toEqual({ token: expiringToken, refreshToken: 'a-refresh-token' });
   });
 });

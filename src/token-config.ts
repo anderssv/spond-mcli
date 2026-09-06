@@ -5,8 +5,8 @@
 
 import { default as fetch } from 'node-fetch';
 import { config } from 'dotenv';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, unlinkSync } from 'fs';
+import { join, dirname } from 'path';
 import { homedir } from 'os';
 
 export interface TokenConfig {
@@ -202,18 +202,95 @@ export function createMockTokenConfig(): TokenConfig {
   };
 }
 
-export const DEFAULT_TOKEN_FILE = join(homedir(), '.config', 'spond', 'token');
-export const DEFAULT_REFRESH_TOKEN_FILE = join(homedir(), '.config', 'spond', 'refresh-token');
+/**
+ * Config directory: --config-dir (set via setConfigDir) > $SPOND_CONFIG_DIR >
+ * ~/.config/spond. Each config dir is one independent login: its own
+ * tokens.json (access + refresh token) and members cache. Use a different dir
+ * per user, or per machine when the same account is used in several places.
+ */
+function defaultConfigDir(): string {
+  return process.env.SPOND_CONFIG_DIR || join(homedir(), '.config', 'spond');
+}
 
-export function getTokenWithFileFallback(tokenFilePath: string = DEFAULT_TOKEN_FILE): TokenConfig {
+let configDir: string | undefined;
+
+export function setConfigDir(dir: string): void {
+  configDir = dir;
+}
+
+export function resetConfigDir(): void {
+  configDir = undefined;
+}
+
+export function getConfigDir(): string {
+  return configDir ?? defaultConfigDir();
+}
+
+export function tokensFile(dir: string = getConfigDir()): string {
+  return join(dir, 'tokens.json');
+}
+
+export interface StoredTokens {
+  token: string;
+  refreshToken?: string;
+}
+
+export function writeStoredTokens(tokens: StoredTokens, file: string = tokensFile()): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(tokens, null, 2) + '\n', { encoding: 'utf-8', mode: 0o600 });
+  chmodSync(file, 0o600);
+}
+
+/**
+ * Read tokens.json. If it does not exist but the pre-3.6 layout does (plain
+ * `token` and `refresh-token` files in the same dir), migrate those into
+ * tokens.json once and remove them.
+ */
+export function readStoredTokens(file: string = tokensFile()): StoredTokens | null {
+  if (!existsSync(file)) {
+    return migrateLegacyTokenFiles(dirname(file), file);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf-8'));
+  } catch (error) {
+    throw new Error(`Could not parse tokens.json at ${file}: ${(error as Error).message}`);
+  }
+  const record = parsed as Record<string, unknown>;
+  if (!record || typeof record.token !== 'string') {
+    throw new Error(`tokens.json at ${file} has no "token" field`);
+  }
+  return {
+    token: record.token,
+    ...(typeof record.refreshToken === 'string' && record.refreshToken ? { refreshToken: record.refreshToken } : {})
+  };
+}
+
+function migrateLegacyTokenFiles(dir: string, file: string): StoredTokens | null {
+  const legacyToken = join(dir, 'token');
+  const legacyRefresh = join(dir, 'refresh-token');
+  if (!existsSync(legacyToken)) {
+    return null;
+  }
+  const token = readFileSync(legacyToken, 'utf-8').trim();
+  const refreshToken = existsSync(legacyRefresh) ? readFileSync(legacyRefresh, 'utf-8').trim() : '';
+  const tokens: StoredTokens = refreshToken ? { token, refreshToken } : { token };
+  writeStoredTokens(tokens, file);
+  unlinkSync(legacyToken);
+  if (existsSync(legacyRefresh)) unlinkSync(legacyRefresh);
+  return tokens;
+}
+
+export function getTokenWithFileFallback(file: string = tokensFile()): TokenConfig {
   try {
     return getTokenAndMockMode();
   } catch {
-    // Fall back to token file
+    // Fall back to tokens.json
   }
 
-  if (existsSync(tokenFilePath)) {
-    const token = readFileSync(tokenFilePath, 'utf-8').trim();
+  const stored = readStoredTokens(file);
+  if (stored) {
+    const token = stored.token.trim();
     const validation = validateSpondToken(token);
     if (validation.isValid) {
       return {
@@ -221,10 +298,10 @@ export function getTokenWithFileFallback(tokenFilePath: string = DEFAULT_TOKEN_F
         useMockData: token === MOCK_TOKEN_VALUE
       };
     }
-    throw new Error(`Token in ${tokenFilePath} is invalid: ${validation.error}`);
+    throw new Error(`Token in ${file} is invalid: ${validation.error}`);
   }
 
   throw new Error(
-    'No SPOND_TOKEN found. Set SPOND_TOKEN environment variable or run "spond-mcli login" to save token to ~/.config/spond/token'
+    `No SPOND_TOKEN found. Set SPOND_TOKEN environment variable or run "spond-mcli login" to save tokens to ${file}`
   );
 }

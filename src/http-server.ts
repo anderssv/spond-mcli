@@ -29,7 +29,7 @@ async function handleMcpRequest(req: IncomingMessage, res: ServerResponse): Prom
   const bearerToken = extractBearerToken(req.headers['authorization']);
   if (!bearerToken) {
     sendJson(res, 401, {
-      error: 'Missing Authorization: Bearer <token> header. Run "spond-mcli login" locally, then set the refresh token from ~/.config/spond/refresh-token as that header value in your MCP client\'s config (it self-refreshes; an access token also works but expires without self-healing).'
+      error: 'Missing Authorization: Bearer <token> header. Run "spond-mcli login" locally, then set the refreshToken from ~/.config/spond/tokens.json as that header value in your MCP client\'s config (it self-refreshes; an access token also works but expires without self-healing).'
     });
     return;
   }

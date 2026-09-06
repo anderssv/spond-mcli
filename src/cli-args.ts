@@ -106,21 +106,22 @@ MCP Server:
   Run 'spond-mcli mcp --http [--port <n>]' instead to serve it over HTTP
   (default port 8080, or $PORT) for a remote deployment — e.g. a client
   connecting from another machine, not a locally-spawned process.
-  The stdio and file-based auth (SPOND_TOKEN / ~/.config/spond/token)
+  The stdio and file-based auth (SPOND_TOKEN / ~/.config/spond/tokens.json)
   don't apply in HTTP mode: each request must carry its own token in an
   'Authorization: Bearer <token>' header, since a remote server can't
   read your local token file.
 
-  Put your refresh token there (~/.config/spond/refresh-token, saved by
-  'spond-mcli login') rather than the access token — the server detects
+  Put your refresh token there (the "refreshToken" field of
+  ~/.config/spond/tokens.json, saved by 'spond-mcli login') rather than
+  the access token — the server detects
   it's a refresh token and transparently exchanges/caches a short-lived
   access token behind it per request, so the connection keeps working
   for the refresh token's much longer lifetime (~3 months) without you
   ever needing to update the header. An access token also still works
   (for compatibility) but stops working once it expires, since a client
   can't rotate its own Authorization header value mid-connection.
-  Sequence: (1) run 'spond-mcli login' locally, (2) put the refresh
-  token from ~/.config/spond/refresh-token in the Authorization header
+  Sequence: (1) run 'spond-mcli login' locally, (2) put the refreshToken
+  from ~/.config/spond/tokens.json in the Authorization header
   field of your MCP client's config for the remote endpoint (e.g.
   https://your-deployment/mcp).
 
@@ -140,12 +141,22 @@ Login:
   refreshes it automatically shortly before it expires, using the
   refresh token saved by 'spond-mcli login' — you normally never need
   to think about this. 'spond-mcli refresh' is there for manually
-  forcing that exchange (at ~/.config/spond/refresh-token) without
+  forcing that exchange (using the refreshToken in tokens.json) without
   needing your password again, e.g. if the refresh token itself
   expired (after ~3 months) and you want a clear error before running
   a real command, or you're scripting outside the normal command flow.
 
+Config dir:
+  All login state lives in one directory: tokens.json (access + refresh
+  token, chmod 600) and members.json (cache). Default ~/.config/spond,
+  or $SPOND_CONFIG_DIR. '--config-dir <dir>' (any position, any command)
+  points at another one. Each dir is an independent login, so use one
+  dir per user on a shared machine, or one per machine for the same
+  account — log in once per dir instead of copying tokens.json around.
+
 Options:
+  --config-dir <dir>         Use <dir> for tokens.json/members.json instead of
+                              ~/.config/spond (or $SPOND_CONFIG_DIR)
   --browser                  Log in via a browser window instead of email/password
                               (needed for accounts with 2FA enabled)
   --username <email>         Spond email for non-interactive login (overrides SPOND_USERNAME)
@@ -177,7 +188,7 @@ Accept/Decline an event:
   2. Get memberIds:      spond-mcli my-members (everyone you're a guardian
                           for, across all groups — faster than digging
                           through event details). Cached to
-                          ~/.config/spond/members.json for 5 minutes,
+                          members.json in the config dir for 5 minutes,
                           so repeated calls don't hit the API. Or:
                           spond-mcli event <eventId> --include-members
   3. Accept or decline:   spond-mcli accept-event <eventId> <memberId>
@@ -185,6 +196,32 @@ Accept/Decline an event:
 `;
 
 export { USAGE };
+
+/**
+ * Pull the global --config-dir <dir> (or --config-dir=<dir>) out of argv before
+ * docopt sees it, so it works in any position for every command.
+ */
+export function extractConfigDir(argv: string[]): { argv: string[]; configDir?: string } {
+  const rest: string[] = [];
+  let configDir: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--config-dir') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('-')) {
+        throw new Error('--config-dir requires a directory argument');
+      }
+      configDir = value;
+      i++;
+    } else if (arg.startsWith('--config-dir=')) {
+      configDir = arg.slice('--config-dir='.length);
+      if (!configDir) throw new Error('--config-dir requires a directory argument');
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { argv: rest, configDir };
+}
 
 export function isHelpFlag(argv: string[]): boolean {
   return argv.includes('--help') || argv.includes('-h');

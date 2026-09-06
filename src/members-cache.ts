@@ -1,9 +1,11 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
-import { homedir } from 'os';
 import { MyMember } from './domain-logic.js';
+import { getConfigDir } from './token-config.js';
 
-export const DEFAULT_MEMBERS_CACHE_FILE = join(homedir(), '.config', 'spond', 'members.json');
+export function membersCacheFile(): string {
+  return join(getConfigDir(), 'members.json');
+}
 export const MEMBERS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export interface MembersCache {
@@ -11,7 +13,7 @@ export interface MembersCache {
   members: MyMember[];
 }
 
-export function readMembersCache(path: string = DEFAULT_MEMBERS_CACHE_FILE): MembersCache | null {
+export function readMembersCache(path: string = membersCacheFile()): MembersCache | null {
   if (!existsSync(path)) {
     return null;
   }
@@ -25,7 +27,7 @@ export function readMembersCache(path: string = DEFAULT_MEMBERS_CACHE_FILE): Mem
 
 export function writeMembersCache(
   members: MyMember[],
-  path: string = DEFAULT_MEMBERS_CACHE_FILE,
+  path: string = membersCacheFile(),
   now: Date = new Date()
 ): void {
   mkdirSync(dirname(path), { recursive: true });

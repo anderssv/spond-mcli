@@ -99,8 +99,8 @@ describe('getTokenWithFileFallback', () => {
 
   it('falls back to token file when env var is not set', () => {
     delete process.env.SPOND_TOKEN;
-    const tokenFile = join(tempDir, 'spond-token.txt');
-    writeFileSync(tokenFile, 'file-token-abcdefghijklmnopqrst');
+    const tokenFile = join(tempDir, 'tokens.json');
+    writeFileSync(tokenFile, JSON.stringify({ token: 'file-token-abcdefghijklmnopqrst' }));
 
     const result = getTokenWithFileFallback(tokenFile);
 
@@ -110,8 +110,8 @@ describe('getTokenWithFileFallback', () => {
 
   it('trims whitespace from token file content', () => {
     delete process.env.SPOND_TOKEN;
-    const tokenFile = join(tempDir, 'spond-token.txt');
-    writeFileSync(tokenFile, '  file-token-abcdefghijklmnopqrst  \n');
+    const tokenFile = join(tempDir, 'tokens.json');
+    writeFileSync(tokenFile, JSON.stringify({ token: '  file-token-abcdefghijklmnopqrst  \n' }));
 
     const result = getTokenWithFileFallback(tokenFile);
 
@@ -126,8 +126,8 @@ describe('getTokenWithFileFallback', () => {
 
   it('supports mock-data in token file', () => {
     delete process.env.SPOND_TOKEN;
-    const tokenFile = join(tempDir, 'spond-token.txt');
-    writeFileSync(tokenFile, 'mock-data\n');
+    const tokenFile = join(tempDir, 'tokens.json');
+    writeFileSync(tokenFile, JSON.stringify({ token: 'mock-data' }));
 
     const result = getTokenWithFileFallback(tokenFile);
 
@@ -138,8 +138,8 @@ describe('getTokenWithFileFallback', () => {
   it('prefers env var over token file', () => {
     const envToken = 'env-token-abcdefghijklmnopqrstuvw';
     process.env.SPOND_TOKEN = envToken;
-    const tokenFile = join(tempDir, 'spond-token.txt');
-    writeFileSync(tokenFile, 'file-token-abcdefghijklmnopqrst');
+    const tokenFile = join(tempDir, 'tokens.json');
+    writeFileSync(tokenFile, JSON.stringify({ token: 'file-token-abcdefghijklmnopqrst' }));
 
     const result = getTokenWithFileFallback(tokenFile);
 

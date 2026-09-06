@@ -178,7 +178,7 @@ npm start
 # Start server with mock data
 npm run start:mock
 
-# Start with token from ~/.config/spond/token
+# Start with token from ~/.config/spond/tokens.jsons.json
 npm run start:with-token
 
 # CLI - run a single command against the API

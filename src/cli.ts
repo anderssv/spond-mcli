@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 
 import { spawn } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { parseArgs, isHelpFlag, USAGE, CliCommand } from './cli-args.js';
+import { parseArgs, isHelpFlag, extractConfigDir, USAGE, CliCommand } from './cli-args.js';
 import { SpondCore, CoreError } from './spond-core.js';
 import { REGISTRATION_STATUS_EXPLANATION } from './domain-types.js';
-import { getTokenWithFileFallback, DEFAULT_REFRESH_TOKEN_FILE } from './token-config.js';
+import { getTokenWithFileFallback, readStoredTokens, tokensFile, setConfigDir } from './token-config.js';
 import { buildSpondClient } from './client-factory.js';
 import { performBrowserLogin, performPasswordLogin, performTokenRefresh, ensureTokenFileFresh } from './login.js';
 import { promptText, promptPassword } from './prompt.js';
-import { readMembersCache, writeMembersCache, membersEqual, isCacheFresh, DEFAULT_MEMBERS_CACHE_FILE } from './members-cache.js';
+import { readMembersCache, writeMembersCache, membersEqual, isCacheFresh, membersCacheFile } from './members-cache.js';
 
 const AGENT_HELP = `\
 Spond CLI - Agent Guide
@@ -19,8 +19,10 @@ Spond CLI - Agent Guide
 Output: every command prints JSON to stdout on success. Errors go to
 stderr and the process exits non-zero.
 
-Auth: reads SPOND_TOKEN, falling back to the token file at
-~/.config/spond/token. Run 'spond-mcli login' to populate that file via
+Auth: reads SPOND_TOKEN, falling back to ~/.config/spond/tokens.json
+(access + refresh token in one file; --config-dir <dir> or
+SPOND_CONFIG_DIR picks another dir = another independent login).
+Run 'spond-mcli login' to populate that file via
 email/password (from SPOND_USERNAME/SPOND_PASSWORD, or an interactive
 prompt), or 'spond-mcli login --browser' for 2FA accounts. Set
 SPOND_TOKEN="mock-data" for mock data instead.
@@ -129,7 +131,15 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
 }
 
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+  let argv = process.argv.slice(2);
+  try {
+    const extracted = extractConfigDir(argv);
+    argv = extracted.argv;
+    if (extracted.configDir) setConfigDir(extracted.configDir);
+  } catch (error) {
+    console.error((error as Error).message);
+    process.exit(1);
+  }
 
   if (isHelpFlag(argv)) {
     console.log(USAGE);
@@ -183,11 +193,11 @@ async function main(): Promise<void> {
 
   if (parsed.command === 'refresh') {
     try {
-      if (!existsSync(DEFAULT_REFRESH_TOKEN_FILE)) {
-        throw new Error(`No refresh token found at ${DEFAULT_REFRESH_TOKEN_FILE}. Run 'spond-mcli login' first.`);
+      const stored = readStoredTokens();
+      if (!stored?.refreshToken) {
+        throw new Error(`No refresh token found in ${tokensFile()}. Run 'spond-mcli login' first.`);
       }
-      const refreshToken = readFileSync(DEFAULT_REFRESH_TOKEN_FILE, 'utf-8').trim();
-      await performTokenRefresh(refreshToken);
+      await performTokenRefresh(stored.refreshToken);
     } catch (error) {
       console.error(`Refresh failed: ${(error as Error).message}`);
       process.exit(1);
@@ -211,7 +221,7 @@ async function main(): Promise<void> {
         const changed = !cached || !membersEqual(cached.members, members);
         writeMembersCache(members); // always refresh fetchedAt, resetting the TTL window
         if (changed) {
-          console.error(`Members cache updated: ${DEFAULT_MEMBERS_CACHE_FILE}`);
+          console.error(`Members cache updated: ${membersCacheFile()}`);
         }
       }
 

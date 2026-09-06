@@ -39,7 +39,7 @@ Spond is a platform for managing sports teams, events, and communication. And ca
    spond-mcli login
    ```
    Enter your Spond email and password (or set `SPOND_USERNAME`/`SPOND_PASSWORD`
-   beforehand) and the CLI saves your token to `~/.config/spond/token`.
+   beforehand) and the CLI saves your tokens to `~/.config/spond/tokens.json`.
    If your account has 2FA enabled, use `spond-mcli login --browser` instead —
    it opens a real browser window so you can complete 2FA yourself.
 
@@ -48,7 +48,27 @@ Spond is a platform for managing sports teams, events, and communication. And ca
    spond-mcli upcoming
    ```
 
-That's it. The CLI and MCP server both read the token from `~/.config/spond/token` automatically.
+That's it. The CLI and MCP server both read the token from `~/.config/spond/tokens.json` automatically.
+
+### Several logins: `--config-dir`
+
+All login state lives in one directory: `tokens.json` (access + refresh
+token, chmod 600) and `members.json` (a small cache). The default is
+`~/.config/spond`, or `$SPOND_CONFIG_DIR`. `--config-dir <dir>` (any position,
+any command) points at another directory:
+
+```bash
+spond-mcli --config-dir ~/.config/spond-kids login
+spond-mcli --config-dir ~/.config/spond-kids upcoming
+```
+
+Each directory is an independent login, so use one per user on a shared
+machine, or one per machine for the same account — just run `login` once per
+directory rather than copying `tokens.json` around.
+
+Upgrading from 3.5 or older: the previous layout (separate `token` and
+`refresh-token` files) is migrated into `tokens.json` automatically on first
+use, and the old files are removed.
 
 ### Developing locally
 
@@ -112,7 +132,7 @@ spond-mcli login
 ```
 
 Enter your email and password when prompted (or set `SPOND_USERNAME`/`SPOND_PASSWORD`
-to skip the prompt) and the token is saved to `~/.config/spond/token`.
+to skip the prompt) and the tokens are saved to `~/.config/spond/tokens.json`.
 Both the CLI and MCP server read from this file automatically.
 For accounts with 2FA enabled, use `spond-mcli login --browser` instead, which
 opens a real browser window so you can complete 2FA yourself.
@@ -136,7 +156,7 @@ Alternatively, you can get the token manually:
 
 The preferred way to launch the MCP server is `spond-mcli mcp`, using the globally
 installed CLI (see Getting Started above). It reads the token from
-`~/.config/spond/token` or `SPOND_TOKEN` automatically, same as the CLI.
+`~/.config/spond/tokens.json` or `SPOND_TOKEN` automatically, same as the CLI.
 
 Add to your MCP client configuration (e.g., Claude Desktop):
 
@@ -151,7 +171,7 @@ Add to your MCP client configuration (e.g., Claude Desktop):
 }
 ```
 
-To use mock data, or a token not already saved to `~/.config/spond/token`,
+To use mock data, or a token not already saved to `~/.config/spond/tokens.json`,
 set `SPOND_TOKEN` explicitly:
 ```json
 {
@@ -202,19 +222,19 @@ Run `spond-mcli mcp --http [--port <n>]` instead to serve it over HTTP (default
 port 8080, or `$PORT`) so a remote deployment can serve MCP clients running on
 other machines.
 
-Stdio's file-based auth (`SPOND_TOKEN` / `~/.config/spond/token`) doesn't apply
+Stdio's file-based auth (`SPOND_TOKEN` / `~/.config/spond/tokens.json`) doesn't apply
 in HTTP mode — a remote server can't read your local token file, so each
 request must carry its own token in an `Authorization: Bearer <token>` header
 instead. Sequence:
 
-1. Run `spond-mcli login` locally (saves both `~/.config/spond/token`, the
-   short-lived access token, and `~/.config/spond/refresh-token`, a
+1. Run `spond-mcli login` locally (saves `~/.config/spond/tokens.json` with
+   both `token`, the short-lived access token, and `refreshToken`, a
    long-lived ~3-month refresh token).
 2. Put the **refresh token** in the `Authorization: Bearer <token>` header
    field of your MCP client's config for the remote endpoint, e.g.:
    ```bash
    claude mcp add --transport http spond https://your-deployment/mcp \
-     --header "Authorization: Bearer $(cat ~/.config/spond/refresh-token)"
+     --header "Authorization: Bearer $(jq -r .refreshToken ~/.config/spond/tokens.json)"
    ```
    The server detects it's a refresh token and transparently exchanges and
    caches a short-lived access token behind it per request — the connection
