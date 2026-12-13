@@ -61,6 +61,15 @@ from posts): spond-mcli chats [--max <n>] lists recent conversations
 with a last-message preview and unread flag; spond-mcli chat-messages
 <chatId> [--max <n>] gets one conversation's message history.
 
+Mark as read (this changes the account — the user's unread markers are
+theirs, so ask before clearing them): spond-mcli mark-read <itemId>
+marks one post or chat (id from latest/posts/chats).
+spond-mcli mark-read --all [--dry-run] [--exclude-group <g>]...
+[--include-group <g>]... marks every unread post (plain, poll, payment)
+and chat (group, DM, club message); run --dry-run first to list them.
+Chats without a group are dropped by --include-group, kept by
+--exclude-group. Events have no member read state and are not touched.
+
 Accept/decline an event:
   1. spond-mcli upcoming
   2. Check that event's registrationStatus. ${REGISTRATION_STATUS_EXPLANATION}
@@ -127,6 +136,14 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
     case 'declineEvent': {
       const memberId = await core.declineEvent(cmd.eventId, cmd.memberId);
       return { data: { message: `Event ${cmd.eventId} declined for member ${memberId}` } };
+    }
+    case 'markRead': {
+      const items = await core.markRead(cmd.id);
+      return { data: { count: items.length, dryRun: false, items } };
+    }
+    case 'markAllRead': {
+      const items = await core.markAllRead({ dryRun: cmd.dryRun, excludeGroups: cmd.excludeGroups, includeGroups: cmd.includeGroups });
+      return { data: { count: items.length, dryRun: cmd.dryRun, items } };
     }
     case 'convertPdfToText':
       return { data: { message: await core.convertPdfToText(cmd.inputPath, cmd.outputPath) } };

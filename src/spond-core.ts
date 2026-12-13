@@ -15,6 +15,19 @@ const PREVIEW_MAX_CHARS = 2000;
 // the raw feed is silently invisible to a small maxResults request.
 const SEARCH_ALL_POST_SCAN_WINDOW = 200;
 
+// How far back mark-read looks for unread posts (per type) and chats. The
+// chat API rejects max above 100.
+const MARK_READ_SCAN_WINDOW = 200;
+const MARK_READ_CHAT_SCAN_WINDOW = 100;
+
+/** One item mark-read touched (or, with dryRun, would touch). */
+export interface MarkReadItem {
+  kind: 'post' | 'chat';
+  id: string;
+  title: string;
+  groupName?: string;
+}
+
 export { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
 import { CoreErrorCode, ToolCallResultType, CoreError } from './errors.js';
 
@@ -496,6 +509,76 @@ export class SpondCore {
       matches: allMatches.slice(0, maxMatches),
       totalMatches: allMatches.length,
       truncated: allMatches.length > maxMatches
+    };
+  }
+
+  /** Mark one post (any type) or chat as read, by id. */
+  async markRead(id: string): Promise<MarkReadItem[]> {
+    const [chats, groups] = await Promise.all([
+      this.spondClient.getChats(MARK_READ_CHAT_SCAN_WINDOW),
+      this.spondClient.getGroups()
+    ]);
+    const chat = chats.find(c => c.id === id);
+    if (chat) {
+      await this.spondClient.markChatRead(chat.id, chat.message?.msgNum ?? 0);
+      return [this.chatMarkItem(chat, groups)];
+    }
+    const post = await this.spondClient.getPostById(id);
+    if (post) {
+      await this.spondClient.markPostsSeen([post.id]);
+      return [this.postMarkItem(post, groups)];
+    }
+    throw new CoreError(CoreErrorCode.InvalidParams,
+      `No post or chat with id ${id} (chats are searched among the ${MARK_READ_CHAT_SCAN_WINDOW} most recent).`);
+  }
+
+  /**
+   * Mark every unread post (plain, poll, payment) and chat as read, optionally
+   * limited by group. Chats without a group (DMs, club messages) are left out by
+   * includeGroups and kept by excludeGroups. dryRun only lists them.
+   */
+  async markAllRead(options: GroupFilter & { dryRun?: boolean } = {}): Promise<MarkReadItem[]> {
+    const postTypes: Array<'PLAIN' | 'POLL' | 'PAYMENT'> = ['PLAIN', 'POLL', 'PAYMENT'];
+    const [chats, groups, ...postLists] = await Promise.all([
+      this.spondClient.getChats(MARK_READ_CHAT_SCAN_WINDOW),
+      this.spondClient.getGroups(),
+      ...postTypes.map(type => this.spondClient.getPosts({ type, includeReadStatus: true, max: MARK_READ_SCAN_WINDOW }))
+    ]);
+    const filter: GroupFilter = { excludeGroups: options.excludeGroups, includeGroups: options.includeGroups };
+    const groupNameOf = (groupId?: string) => groupId ? groups.find(g => g.id === groupId)?.name : undefined;
+
+    const unreadPosts = applyGroupFilter(
+      postLists.flat().filter(p => p.unread).map(p => ({ post: p, groupId: p.groupId, groupName: groupNameOf(p.groupId) })),
+      filter
+    ).map(x => x.post);
+    const unreadChats = applyGroupFilter(
+      chats.filter(c => c.unread).map(c => ({ chat: c, groupId: c.groupId, groupName: groupNameOf(c.groupId) })),
+      filter
+    ).map(x => x.chat);
+
+    if (!options.dryRun) {
+      await this.spondClient.markPostsSeen([...new Set(unreadPosts.map(p => p.id))]);
+      for (const chat of unreadChats) {
+        await this.spondClient.markChatRead(chat.id, chat.message?.msgNum ?? 0);
+      }
+    }
+
+    return [
+      ...unreadPosts.map(p => this.postMarkItem(p, groups)),
+      ...unreadChats.map(c => this.chatMarkItem(c, groups))
+    ];
+  }
+
+  private postMarkItem(post: SpondPost, groups: SpondGroup[]): MarkReadItem {
+    return { kind: 'post', id: post.id, title: post.title ?? '', groupName: groups.find(g => g.id === post.groupId)?.name };
+  }
+
+  private chatMarkItem(chat: SpondChat, groups: SpondGroup[]): MarkReadItem {
+    return {
+      kind: 'chat',
+      id: chat.id,
+      title: chat.message?.text ?? '',
+      groupName: chat.groupId ? groups.find(g => g.id === chat.groupId)?.name : undefined
     };
   }
 
@@ -1089,6 +1172,39 @@ export class SpondCore {
           },
           required: ['eventId']
         }
+      },
+      {
+        name: 'mark_read',
+        description: 'Mark Spond posts (plain, polls, payment requests) and chats (group chats, direct messages, club messages) as read — the same calls the web client makes when you open them. Pass `id` (a post id or chat id, e.g. from get_latest/get_posts/get_chats) for one item, or `all: true` for everything currently unread, optionally narrowed with includeGroups/excludeGroups. Chats without a group (DMs, club messages) are dropped by includeGroups and kept by excludeGroups. Use `dryRun: true` with `all` to see what would be marked first. Events have no read state for members and are not touched. Returns {count, dryRun, items:[{kind, id, title, groupName}]}.',
+        annotations: IDEMPOTENT_MUTATION,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            id: {
+              type: 'string',
+              description: 'A post id or chat id to mark as read'
+            },
+            all: {
+              type: 'boolean',
+              description: 'Mark every unread post and chat as read (ignored when id is given)'
+            },
+            excludeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'With all: skip items in these groups (groupId exact or groupName substring, case-insensitive)'
+            },
+            includeGroups: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'With all: only items in these groups (groupId exact or groupName substring, case-insensitive)'
+            },
+            dryRun: {
+              type: 'boolean',
+              description: 'With all: list what would be marked without marking anything',
+              default: false
+            }
+          }
+        }
       }
     ];
   }
@@ -1384,6 +1500,22 @@ export class SpondCore {
           const used = await this.declineEvent(eventId, memberId ?? member!.memberId);
           return {
             data: { message: `Event ${eventId} declined for member ${used}${member ? ` (${member.firstName})` : ''}` },
+            type: ToolCallResultType.Success
+          };
+        }
+
+        case 'mark_read': {
+          const { id, all, excludeGroups, includeGroups, dryRun = false } = params as {
+            id?: string; all?: boolean; excludeGroups?: string[]; includeGroups?: string[]; dryRun?: boolean;
+          };
+          if (!id && !all) {
+            throw new CoreError(CoreErrorCode.InvalidParams, 'Pass either id or all: true');
+          }
+          const items = id
+            ? await this.markRead(id)
+            : await this.markAllRead({ excludeGroups, includeGroups, dryRun });
+          return {
+            data: { count: items.length, dryRun: !id && dryRun, items },
             type: ToolCallResultType.Success
           };
         }

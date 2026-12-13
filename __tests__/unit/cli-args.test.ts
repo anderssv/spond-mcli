@@ -474,3 +474,18 @@ describe('group filters and --tz', () => {
     expect(extractGlobalOptions(['--config-dir', '/x', '--tz=UTC', 'groups'])).toEqual({ argv: ['groups'], configDir: '/x', timeZone: 'UTC' });
   });
 });
+
+describe('mark-read', () => {
+  it('"mark-read <id>" marks one item', () => {
+    expect(parseArgs(['mark-read', 'POST1'])).toEqual({ command: 'markRead', id: 'POST1' });
+  });
+
+  it('"mark-read --all" marks everything unread', () => {
+    expect(parseArgs(['mark-read', '--all'])).toEqual({ command: 'markAllRead', dryRun: false });
+  });
+
+  it('"mark-read --all --dry-run --exclude-group X --include-group Y" carries filters and dry run', () => {
+    expect(parseArgs(['mark-read', '--all', '--dry-run', '--exclude-group', 'X', '--include-group', 'Y']))
+      .toEqual({ command: 'markAllRead', dryRun: true, excludeGroups: ['X'], includeGroups: ['Y'] });
+  });
+});

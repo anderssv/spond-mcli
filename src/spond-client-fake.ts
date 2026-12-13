@@ -16,6 +16,10 @@ export class SpondClientFake implements ISpondClient {
   /** Test hook: every sendEventResponse call, in order. */
   readonly sentResponses: Array<{ eventId: string; memberId: string; accepted: boolean }> = [];
   private fileContents = new Map<string, string>();
+  /** Test hook: every post id passed to markPostsSeen, in order. */
+  readonly seenPostIds: string[] = [];
+  /** Test hook: every markChatRead call, in order. */
+  readonly readChats: Array<{ chatId: string; msgNum: number }> = [];
 
   constructor(userProfileId?: string) {
     this.userProfileId = userProfileId ?? 'fake-user-profile-id';
@@ -258,12 +262,28 @@ export class SpondClientFake implements ISpondClient {
 
   async getChats(maxResults: number = 20): Promise<SpondChat[]> {
     this.throwIfShouldFail();
+    // Mirrors the real API, which answers 400 "Invalid max value" above 100.
+    if (maxResults > 100) {
+      throw new Error(`Failed to fetch Spond chats: HTTP 400: {"message":"Invalid max value: ${maxResults}"}`);
+    }
     return this.chats.slice(0, maxResults);
   }
 
   async getChatMessages(chatId: string, maxResults: number = 20): Promise<SpondChatMessage[]> {
     this.throwIfShouldFail();
     return (this.chatMessages.get(chatId) ?? []).slice(0, maxResults);
+  }
+
+  async markPostsSeen(postIds: string[]): Promise<void> {
+    this.throwIfShouldFail();
+    this.seenPostIds.push(...postIds);
+    this.posts = this.posts.map(post => postIds.includes(post.id) ? { ...post, unread: false } : post);
+  }
+
+  async markChatRead(chatId: string, msgNum: number): Promise<void> {
+    this.throwIfShouldFail();
+    this.readChats.push({ chatId, msgNum });
+    this.chats = this.chats.map(chat => chat.id === chatId ? { ...chat, unread: false } : chat);
   }
 
   async sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void> {

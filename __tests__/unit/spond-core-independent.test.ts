@@ -22,7 +22,7 @@ describe('SpondCore Independent Unit Tests', () => {
     test('should return all expected tool definitions', () => {
       const tools = core.getToolDefinitions();
       
-      expect(tools).toHaveLength(20);
+      expect(tools).toHaveLength(21);
       expect(tools.map(t => t.name)).toContain('get_events');
       expect(tools.map(t => t.name)).toContain('get_latest');
       expect(tools.map(t => t.name)).toContain('get_upcoming_events');
@@ -35,6 +35,7 @@ describe('SpondCore Independent Unit Tests', () => {
       expect(tools.map(t => t.name)).toContain('decline_event');
       expect(tools.map(t => t.name)).toContain('get_chats');
       expect(tools.map(t => t.name)).toContain('get_chat_messages');
+      expect(tools.map(t => t.name)).toContain('mark_read');
       expect(tools.map(t => t.name)).not.toContain('get_attachment');
       expect(tools.map(t => t.name)).not.toContain('get_group_file');
       expect(tools.map(t => t.name)).not.toContain('convert_pdf_to_text');
@@ -62,19 +63,19 @@ describe('SpondCore Independent Unit Tests', () => {
       expect(tool!.inputSchema.properties.maxResults.default).toBe(20);
     });
 
-    test('should mark every tool as read-only except accept_event/decline_event', () => {
+    test('should mark every tool as read-only except accept_event/decline_event/mark_read', () => {
       const tools = core.getToolDefinitions();
 
       for (const tool of tools) {
-        const isMutating = tool.name === 'accept_event' || tool.name === 'decline_event';
+        const isMutating = ['accept_event', 'decline_event', 'mark_read'].includes(tool.name);
         expect(tool.annotations?.readOnlyHint).toBe(!isMutating);
       }
     });
 
-    test('should mark accept_event and decline_event as idempotent, non-destructive mutations', () => {
+    test('should mark accept_event, decline_event and mark_read as idempotent, non-destructive mutations', () => {
       const tools = core.getToolDefinitions();
 
-      for (const name of ['accept_event', 'decline_event']) {
+      for (const name of ['accept_event', 'decline_event', 'mark_read']) {
         const tool = tools.find(t => t.name === name);
         expect(tool!.annotations).toEqual({
           readOnlyHint: false,

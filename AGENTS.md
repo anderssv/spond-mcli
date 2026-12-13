@@ -78,6 +78,9 @@ Since 3.8.0: every timestamp has a `*Local` twin (`startTimeLocal`, `endTimeLoca
 - `get_chats` - Get recent chat conversations (group chats and direct messages, Spond's separate "Messages" feature — distinct from posts/events) with a last-message preview and unread flag
 - `get_chat_messages` - Get the message history for one chat conversation by chatId (from `get_chats`)
 
+### Read-state Tools
+- `mark_read` - Mark posts (plain, poll, payment) and chats (group, DM, `CLUB_MESSAGE`) as read. Pass `id` (a post or chat id) for one item, or `all: true` (+ `includeGroups`/`excludeGroups`, `dryRun`) for everything unread. CLI: `mark-read <itemId>` / `mark-read --all [--dry-run]`. API: `POST /core/v1/seen/posts` with a JSON array of post ids; `PUT <chat url>/chats/<chatId>/<msgNum>/read` with `{}` (msgNum = the chat's newest message). Events are not touched (members have no read state; the web's `POST /core/v1/seen/sponds` only feeds organiser seen-counts). The chat API rejects `max` > 100.
+
 ### Group Tools
 - `get_groups` - Get all groups the user is member of
 - `get_group_files` - Get files from a group

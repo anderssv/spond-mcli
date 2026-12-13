@@ -29,4 +29,9 @@ export interface ISpondClient {
 
   getChats(maxResults?: number): Promise<SpondChat[]>;
   getChatMessages(chatId: string, maxResults?: number): Promise<SpondChatMessage[]>;
+
+  // Mark-as-read, as the web client does it: posts are marked "seen" in one
+  // batch; a chat is marked read up to (and including) message msgNum.
+  markPostsSeen(postIds: string[]): Promise<void>;
+  markChatRead(chatId: string, msgNum: number): Promise<void>;
 }

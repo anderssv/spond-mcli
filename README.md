@@ -81,7 +81,7 @@ npm install -g .
 ```
 
 ## Features
-The server is (for now) read-only and provides access to Spond's core data structures:
+The server is mostly read-only. The exceptions are accepting or declining events and marking posts and chats as read. It gives access to Spond's core data structures:
 
 - 🔍 **Event Retrieval**: Get Spond events with flexible filtering options
 - 📅 **Upcoming Events**: Easily fetch events happening in the future
@@ -198,6 +198,21 @@ With several candidates the command fails and lists them; pick the
 `memberId` from the event's `members`. The MCP tools mirror this
 (`needsResponse` param on `get_events`/`get_upcoming_events`, optional
 `memberId` on `accept_event`/`decline_event`).
+
+### Marking posts and chats as read
+
+```sh
+spond-mcli mark-read <itemId>                        # one post or chat (id from latest/posts/chats)
+spond-mcli mark-read --all --dry-run                 # list everything unread, change nothing
+spond-mcli mark-read --all --exclude-group Juniorklubb
+```
+
+This marks posts (plain, polls, payment requests) and chats (group chats,
+DMs, club messages) as read, the same way opening them in the app does. `--all` checks
+the 200 newest posts of each type and the 100 newest chats. Chats without a
+group (DMs, club messages) are left out by `--include-group` and kept by
+`--exclude-group`. Events are not touched, because members have no read state on them.
+The MCP tool is `mark_read` (`id`, or `all` with `includeGroups`/`excludeGroups`/`dryRun`).
 
 ### Local times, normalised timeline fields, group filters
 

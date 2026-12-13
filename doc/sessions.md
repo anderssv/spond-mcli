@@ -1,5 +1,22 @@
 # Sessions
 
+## 2026-12-13: Mark posts and chats as read (3.9.0)
+
+### Investigation
+- Opened spond.com/client in Chrome (already logged in), patched `window.fetch`/XHR/`sendBeacon`/`WebSocket.send` in the page to record non-GET calls (method, URL, body, never headers). The extension's network list missed the POST, but `performance.getEntriesByType('resource')` showed it
+- Posts: `POST https://api.spond.com/core/v1/seen/posts`, body `["<postId>", ...]`. The web client sends it as soon as posts are *shown* in the feed. Just opening the Posts tab marked all 5 unread posts read (side effect of the investigation)
+- Chats: `PUT <chat session url>/chats/<chatId>/<msgNum>/read`, body `{}`, with the chat `Auth` header. `msgNum` is the newest message's number, which the chat list already carries (`message.msgNum`). The same endpoint works for GROUP and CLUB_MESSAGE chats
+- `PUT /chat/v1/chats/seen` `{}` fires when the Messages list opens. It only resets the Messages badge, and chats keep `unread: true`
+- Events: `POST /core/v1/seen/sponds` (event ids) fires on the Events tab, but event payloads have no read or unread field for the member, so nothing exposes it as a read state. Left out
+- No "mark all as read" endpoint found. `--all` = one seen/posts call with every unread post id, plus one read call per unread chat
+- The chat API rejects `max` > 100 (`400 Invalid max value`), so the fake now enforces that too
+
+### Implementation
+- `ISpondClient.markPostsSeen(ids)` / `markChatRead(chatId, msgNum)`; the fake records the calls (`seenPostIds`, `readChats`) and flips `unread`
+- `SpondCore.markRead(id)` (looks among the 100 newest chats first, then `getPostById`) and `markAllRead({include/excludeGroups, dryRun})` (200 newest posts per type PLAIN/POLL/PAYMENT + 100 newest chats)
+- CLI `mark-read <itemId>` / `mark-read --all [--dry-run] [--exclude-group]... [--include-group]...`; MCP tool `mark_read` (IDEMPOTENT_MUTATION)
+- Verified on the real account: chat 222AD8D0… went from `unread: true` to `false`. The post path was run against an already-read post (200 OK)
+
 ## 2026-08-25: Chat/Messages support
 
 ### Investigation

@@ -22,6 +22,8 @@ export type CliCommand =
   | { command: 'getAttachment'; url: string; groupId: string; filePath: string }
   | { command: 'acceptEvent'; eventId: string; memberId?: string }
   | { command: 'declineEvent'; eventId: string; memberId?: string }
+  | { command: 'markRead'; id: string }
+  | { command: 'markAllRead'; dryRun: boolean; excludeGroups?: string[]; includeGroups?: string[] }
   | { command: 'convertPdfToText'; inputPath: string; outputPath: string }
   | { command: 'convertDocxToText'; inputPath: string; outputPath: string }
   | { command: 'convertXlsxToText'; inputPath: string; outputPath: string }
@@ -55,6 +57,8 @@ Usage:
   spond-mcli attachment <url> <groupId> <filePath>
   spond-mcli accept-event <eventId> [<memberId>]
   spond-mcli decline-event <eventId> [<memberId>]
+  spond-mcli mark-read <itemId>
+  spond-mcli mark-read --all [--dry-run] [--exclude-group <g>]... [--include-group <g>]...
   spond-mcli my-members
   spond-mcli pdf-to-text <inputPath> <outputPath>
   spond-mcli docx-to-text <inputPath> <outputPath>
@@ -170,7 +174,7 @@ Data caveats (Spond, not the CLI):
 
 Group filters:
   --exclude-group <g> / --include-group <g> (repeatable) on upcoming,
-  events and latest. <g> is a groupId (exact) or a groupName fragment
+  events, latest and mark-read --all. <g> is a groupId (exact) or a groupName fragment
   (case-insensitive). Purely mechanical — which groups matter is policy
   that belongs with the caller.
 
@@ -208,6 +212,8 @@ Options:
   --max-end-timestamp <ts>   Maximum end timestamp (ISO 8601)
   --type <type>              Post type (PLAIN, POLL, PAYMENT)
   --include-read-status      Include read status
+  --all                      mark-read: every unread post and chat
+  --dry-run                  mark-read --all: list what would be marked, mark nothing
 
 Members and responses:
   Every timeline item (latest, search) also carries normalised "title"
@@ -228,6 +234,18 @@ Members and responses:
   member is "unanswered". Filter on it with --needs-response (upcoming,
   events). Do not count raw "unanswered" events — most are "pending",
   i.e. the invite has not been sent yet and cannot be answered.
+
+Mark as read:
+  spond-mcli mark-read <itemId>                # one post or chat, by id
+  spond-mcli mark-read --all --dry-run         # list everything unread
+  spond-mcli mark-read --all --exclude-group Juniorklubb
+  Marks posts (plain, polls, payment requests) and chats (group chats,
+  DMs, club messages) read, as opening them in the app does. Ids come
+  from latest/posts/chats. --all looks at the 200 newest posts of each
+  type and the 100 newest chats. Chats without a group (DMs, club
+  messages) are dropped by --include-group and kept by --exclude-group.
+  Events have no read state for members and are not touched.
+  Prints {count, dryRun, items:[{kind, id, title, groupName}]}.
 
 Accept/Decline an event:
   spond-mcli accept-event <eventId>            # memberId inferred
@@ -451,6 +469,13 @@ export function parseArgs(argv: string[]): CliCommand | null {
       groupId: args['<groupId>'] as string,
       filePath: args['<filePath>'] as string
     };
+  }
+
+  if (args['mark-read']) {
+    if (args['--all']) {
+      return { command: 'markAllRead', dryRun: Boolean(args['--dry-run']), ...groupFilters(args) };
+    }
+    return { command: 'markRead', id: args['<itemId>'] as string };
   }
 
   if (args['accept-event']) {

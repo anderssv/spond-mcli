@@ -396,6 +396,48 @@ export class SpondClient implements ISpondClient {
     }
   }
 
+  // POST /core/v1/seen/posts with a JSON array of post ids — what the web
+  // client sends when posts scroll into view. Works for every post type
+  // (PLAIN, POLL, CLUB_PAYMENT).
+  async markPostsSeen(postIds: string[]): Promise<void> {
+    if (postIds.length === 0) return;
+    try {
+      const response = await this.fetchFn(`${this.baseUrl}/core/v1/seen/posts`, {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(postIds)
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      }
+    } catch (error) {
+      throw new Error(`Failed to mark posts as read: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  // PUT <chat url>/chats/<chatId>/<msgNum>/read — marks the chat read up to
+  // message msgNum (the web client sends the newest message's msgNum when a
+  // conversation is opened). Same endpoint for GROUP, DM and CLUB_MESSAGE.
+  async markChatRead(chatId: string, msgNum: number): Promise<void> {
+    try {
+      const session = await this.getChatSession();
+      const url = `${session.url}/chats/${encodeURIComponent(chatId)}/${msgNum}/read`;
+
+      const response = await this.fetchFn(url, {
+        method: 'PUT',
+        headers: this.getChatHeaders(session.auth),
+        body: '{}'
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+      }
+    } catch (error) {
+      throw new Error(`Failed to mark chat ${chatId} as read: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
   async sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void> {
     try {
       const url = `${this.baseUrl}/core/v1/sponds/${eventId}/responses/${memberId}`;
