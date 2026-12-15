@@ -70,7 +70,7 @@ Since 3.8.0: every timestamp has a `*Local` twin (`startTimeLocal`, `endTimeLoca
 
 ### Post Tools
 - `get_posts` - Get posts with filtering (type: PLAIN/POLL/PAYMENT, includeComments, includeReadStatus, max, groupId, timestamps). POLL posts include a `poll` object (question, description, options with vote counts); PAYMENT posts (actual type `CLUB_PAYMENT`) include a `payment` object (status, amount)
-- `get_post_by_id` - Get specific post by ID
+- `get_post_by_id` - Get specific post by ID. Since 3.10.0 with `ownerName` and named comments (`fromName`, `guardianOf`), resolved from the post's group
 - `search_posts` - Search posts by keyword (PLAIN posts only by default)
 - `get_posts_by_group` - Get posts from specific group
 

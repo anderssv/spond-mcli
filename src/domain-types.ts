@@ -1,4 +1,4 @@
-export { AttendanceStatus, RegistrationStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, MyMember, resolveEventMembers, eventNeedsResponse, nameEventComments, NamedComment, aggregateAttendanceStatus, EventMember, extractAccessToken, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand } from './domain-logic.js';
+export { AttendanceStatus, RegistrationStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, MyMember, resolveEventMembers, eventNeedsResponse, nameEventComments, namePostComments, postOwnerName, NamedComment, aggregateAttendanceStatus, EventMember, extractAccessToken, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand } from './domain-logic.js';
 
 export interface FileResource {
   id: string;

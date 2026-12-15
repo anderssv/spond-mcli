@@ -1,4 +1,4 @@
-import type { SpondCommentReply, SpondEvent, SpondGroup, SpondPost } from './domain-types.js';
+import type { SpondComment, SpondCommentReply, SpondEvent, SpondGroup, SpondPost } from './domain-types.js';
 
 export function matchesSearchTerm(post: SpondPost, searchTerm: string): boolean {
   const haystack = [
@@ -280,42 +280,61 @@ interface Commenter {
   guardianOf?: string[];
 }
 
-function eventCommenters(event: SpondEvent): Map<string, Commenter> {
-  const commenters = new Map<string, Commenter>();
-  for (const owner of event.owners ?? []) {
-    commenters.set(owner.id, { name: `${owner.firstName} ${owner.lastName}` });
+type Person = { id: string; firstName: string; lastName: string };
+type GroupMember = {
+  firstName: string;
+  lastName: string;
+  profile?: { id: string };
+  guardians?: Array<{ firstName: string; lastName: string; profile?: { id: string } }>;
+};
+
+function namesByProfile(owners: Person[], members: GroupMember[]): Map<string, Commenter> {
+  const profiles = new Map<string, Commenter>();
+  for (const owner of owners) {
+    profiles.set(owner.id, { name: `${owner.firstName} ${owner.lastName}` });
   }
-  for (const member of event.recipients.group.members) {
+  for (const member of members) {
     if (member.profile?.id) {
-      commenters.set(member.profile.id, { name: `${member.firstName} ${member.lastName}` });
+      profiles.set(member.profile.id, { name: `${member.firstName} ${member.lastName}` });
     }
     for (const guardian of member.guardians ?? []) {
       if (!guardian.profile?.id) continue;
-      const known = commenters.get(guardian.profile.id);
-      commenters.set(guardian.profile.id, {
+      const known = profiles.get(guardian.profile.id);
+      profiles.set(guardian.profile.id, {
         name: `${guardian.firstName} ${guardian.lastName}`,
         guardianOf: [...(known?.guardianOf ?? []), member.firstName]
       });
     }
   }
-  return commenters;
+  return profiles;
 }
 
-export function nameEventComments(event: SpondEvent): NamedComment[] {
-  const commenters = eventCommenters(event);
+function nameComments(comments: SpondComment[] | undefined, profiles: Map<string, Commenter>): NamedComment[] {
   const name = (comment: SpondCommentReply): NamedComment => {
-    const commenter = commenters.get(comment.fromProfileId);
+    const profile = profiles.get(comment.fromProfileId);
     return {
       id: comment.id,
       fromProfileId: comment.fromProfileId,
-      fromName: commenter?.name ?? null,
-      ...(commenter?.guardianOf ? { guardianOf: commenter.guardianOf } : {}),
+      fromName: profile?.name ?? null,
+      ...(profile?.guardianOf ? { guardianOf: profile.guardianOf } : {}),
       timestamp: comment.timestamp,
       text: comment.text
     };
   };
-  return (event.comments ?? []).map(comment => ({
+  return (comments ?? []).map(comment => ({
     ...name(comment),
     ...(comment.children?.length ? { replies: comment.children.map(name) } : {})
   }));
+}
+
+export function nameEventComments(event: SpondEvent): NamedComment[] {
+  return nameComments(event.comments, namesByProfile(event.owners ?? [], event.recipients.group.members));
+}
+
+export function namePostComments(post: SpondPost, group: SpondGroup | undefined): NamedComment[] {
+  return nameComments(post.comments, namesByProfile([], group?.members ?? []));
+}
+
+export function postOwnerName(post: SpondPost, group: SpondGroup | undefined): string | null {
+  return namesByProfile([], group?.members ?? []).get(post.ownerId)?.name ?? null;
 }

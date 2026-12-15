@@ -2,7 +2,6 @@
 
 ## Planned
 
-- Name the commenters on posts too (`post <id>`, `get_posts`): post payloads carry no members, so names would have to come from `getGroups()` (members and guardians of the post's group), like the chat-participant item below. Same `fromName`/`guardianOf` shape as event comments (3.10.0).
 - Chats under the web's "My children" tab (the children's own chats, seen as guardian) aren't covered by `chats`/`mark-read` yet. Not investigated whether `getChats` returns them or whether they need another endpoint.
 - Further context-saving ideas for remote MCP (more important there than stdio, since the payload crosses a network to potentially less context-rich clients). Items 1 and 2 are **Done** (see Completed section); 3-5 remain:
   3. Resource links (`type: "resource_link"`) instead of inline data for the biggest payloads — return a URI + short summary, materialize full content only if the agent explicitly reads it. Real payoff for remote MCP (a skippable round trip), but a bigger architectural change (needs a real resource store) and not all clients handle `resource_link` equally well.
@@ -19,7 +18,7 @@
 
 ## Completed
 
-- Event comments with names (3.10.0): `event <id>` / `get_event_by_id` now fetch `?includeComments=true` and return `comments[]` with `fromName` and `guardianOf` on every comment and reply. Names come from the event payload itself (`owners[]`, `members[].profile`, `members[].guardians[].profile`), so no extra API call; `nameEventComments()` in `domain-logic.ts`. Comments on posts are still raw `fromProfileId` (see Planned).
+- Event comments with names (3.10.0): `event <id>` / `get_event_by_id` now fetch `?includeComments=true` and return `comments[]` with `fromName` and `guardianOf` on every comment and reply. Names come from the event payload itself (`owners[]`, `members[].profile`, `members[].guardians[].profile`), so no extra API call; `nameEventComments()` in `domain-logic.ts`. `post <id>` / `get_post_by_id` likewise add `ownerName` and the same named `comments[]`, resolved from the post's group via `getGroups()` (`namePostComments()`, `postOwnerName()`); `null` when the group or person is unknown. Post *lists* (`posts`, `search`) are unchanged.
 
 - Mark as read (3.9.0): `mark-read <itemId>` / `mark-read --all [--dry-run] [--exclude-group]... [--include-group]...` and MCP tool `mark_read`. Posts via `POST /core/v1/seen/posts`, chats via `PUT <chat url>/chats/<id>/<msgNum>/read`. See doc/sessions.md 2026-12-13.
 

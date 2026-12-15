@@ -5,11 +5,11 @@ jest.mock('node-fetch', () => ({
 }));
 
 import { SpondClient } from '../../src/spond-client.js';
-import { nameEventComments } from '../../src/domain-logic.js';
+import { nameEventComments, namePostComments, postOwnerName } from '../../src/domain-logic.js';
 import { SpondCore } from '../../src/spond-core.js';
 import { SpondClientFake } from '../../src/spond-client-fake.js';
-import { SpondEventBuilder, SpondEventGroupMother } from '../helpers/object-mothers.js';
-import { SpondEvent } from '../../src/domain-types.js';
+import { SpondEventBuilder, SpondEventGroupMother, SpondGroupMother } from '../helpers/object-mothers.js';
+import { SpondEvent, SpondGroup, SpondPost } from '../../src/domain-types.js';
 
 function eventWith(opts: { members?: SpondEvent['recipients']['group']['members']; comments?: SpondEvent['comments'] }): SpondEvent {
   const group = SpondEventGroupMother.createActiveEventGroup();
@@ -127,5 +127,60 @@ describe('SpondCore.getEventById comments', () => {
 
     expect(event?.recipients.group.members).toEqual([]);
     expect(event?.comments).toEqual([expect.objectContaining({ fromName: 'Turid Hansen', guardianOf: ['Sam'] })]);
+  });
+});
+
+function groupWith(members: SpondEvent['recipients']['group']['members']): SpondGroup {
+  const group = SpondGroupMother.createActiveGroup();
+  group.id = 'g1';
+  group.members = members as SpondGroup['members'];
+  return group;
+}
+
+function postWith(opts: { ownerId?: string; comments?: SpondPost['comments'] }): SpondPost {
+  return { id: 'p1', type: 'PLAIN', groupId: 'g1', ownerId: opts.ownerId ?? 'p-nobody', title: 'fordeling av hallvakter', comments: opts.comments } as SpondPost;
+}
+
+describe('namePostComments', () => {
+  test('a comment from a guardian in the post group carries the guardian name and children', () => {
+    const group = groupWith([child('m1', 'Sam', [{ profileId: 'p-turid', firstName: 'Turid', lastName: 'Hansen' }])]);
+    const post = postWith({ comments: [comment('c1', 'p-turid', 'Vi tar 14.2')] });
+
+    expect(namePostComments(post, group)).toEqual([{
+      id: 'c1', fromProfileId: 'p-turid', fromName: 'Turid Hansen', guardianOf: ['Sam'],
+      timestamp: '2026-12-15T10:00:56.432Z', text: 'Vi tar 14.2'
+    }]);
+  });
+
+  test('a post without comments has no named comments', () => {
+    expect(namePostComments(postWith({}), groupWith([]))).toEqual([]);
+  });
+
+  test('a post whose group is unknown names no one', () => {
+    const post = postWith({ comments: [comment('c1', 'p-turid', 'Vi tar 14.2')] });
+
+    expect(namePostComments(post, undefined)[0].fromName).toBeNull();
+  });
+});
+
+describe('postOwnerName', () => {
+  test('names the guardian who wrote the post', () => {
+    const group = groupWith([child('m1', 'Sam', [{ profileId: 'p-turid', firstName: 'Turid', lastName: 'Hansen' }])]);
+
+    expect(postOwnerName(postWith({ ownerId: 'p-turid' }), group)).toBe('Turid Hansen');
+  });
+});
+
+describe('SpondCore.getPostById names', () => {
+  test('carries the owner name and named comments from the post group', async () => {
+    const fake = new SpondClientFake();
+    fake.addGroup(groupWith([child('m1', 'Sam', [{ profileId: 'p-turid', firstName: 'Turid', lastName: 'Hansen' }])]));
+    fake.addPost(postWith({ ownerId: 'p-turid', comments: [comment('c1', 'p-turid', 'Bytt innbyrdes')] }));
+    const core = new SpondCore(fake);
+
+    const post = await core.getPostById('p1');
+
+    expect(post?.ownerName).toBe('Turid Hansen');
+    expect(post?.comments).toEqual([expect.objectContaining({ fromName: 'Turid Hansen', guardianOf: ['Sam'] })]);
   });
 });

@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, nameEventComments, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, nameEventComments, namePostComments, postOwnerName, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
 import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
@@ -223,7 +223,10 @@ export class SpondCore {
   }
 
   async getPostById(postId: string) {
-    return await this.spondClient.getPostById(postId);
+    const post = await this.spondClient.getPostById(postId);
+    if (!post) return null;
+    const group = (await this.spondClient.getGroups()).find(g => g.id === post.groupId);
+    return { ...post, ownerName: postOwnerName(post, group), comments: namePostComments(post, group) };
   }
 
   async searchPosts(searchTerm: string, maxResults: number = 50) {
@@ -901,7 +904,7 @@ export class SpondCore {
       },
       {
         name: 'get_post_by_id',
-        description: 'Get a specific Spond post by its ID',
+        description: 'Get a specific Spond post by its ID, with ownerName and its comments. Each comment (and reply) carries fromName and, for a parent, guardianOf, resolved from the members of the post\'s group; null when unknown.',
         annotations: READ_ONLY,
         inputSchema: {
           type: 'object',
