@@ -21,6 +21,7 @@ export type CliCommand =
   | { command: 'getGroupFile'; fileUrl: string; groupId: string; filePath: string }
   | { command: 'getAttachment'; url: string; groupId: string; filePath: string }
   | { command: 'acceptEvent'; eventId: string; memberId?: string }
+  | { command: 'commentOnEvent'; eventId: string; text: string }
   | { command: 'declineEvent'; eventId: string; memberId?: string }
   | { command: 'markRead'; id: string }
   | { command: 'markAllRead'; dryRun: boolean; excludeGroups?: string[]; includeGroups?: string[] }
@@ -57,6 +58,7 @@ Usage:
   spond-mcli attachment <url> <groupId> <filePath>
   spond-mcli accept-event <eventId> [<memberId>]
   spond-mcli decline-event <eventId> [<memberId>]
+  spond-mcli comment-event <eventId> <text>
   spond-mcli mark-read <itemId>
   spond-mcli mark-read --all [--dry-run] [--exclude-group <g>]... [--include-group <g>]...
   spond-mcli my-members
@@ -476,6 +478,10 @@ export function parseArgs(argv: string[]): CliCommand | null {
       return { command: 'markAllRead', dryRun: Boolean(args['--dry-run']), ...groupFilters(args) };
     }
     return { command: 'markRead', id: args['<itemId>'] as string };
+  }
+
+  if (args['comment-event']) {
+    return { command: 'commentOnEvent', eventId: args['<eventId>'] as string, text: args['<text>'] as string };
   }
 
   if (args['accept-event']) {

@@ -22,7 +22,7 @@ describe('SpondCore Independent Unit Tests', () => {
     test('should return all expected tool definitions', () => {
       const tools = core.getToolDefinitions();
       
-      expect(tools).toHaveLength(21);
+      expect(tools).toHaveLength(22);
       expect(tools.map(t => t.name)).toContain('get_events');
       expect(tools.map(t => t.name)).toContain('get_latest');
       expect(tools.map(t => t.name)).toContain('get_upcoming_events');
@@ -36,6 +36,7 @@ describe('SpondCore Independent Unit Tests', () => {
       expect(tools.map(t => t.name)).toContain('get_chats');
       expect(tools.map(t => t.name)).toContain('get_chat_messages');
       expect(tools.map(t => t.name)).toContain('mark_read');
+      expect(tools.map(t => t.name)).toContain('comment_on_event');
       expect(tools.map(t => t.name)).not.toContain('get_attachment');
       expect(tools.map(t => t.name)).not.toContain('get_group_file');
       expect(tools.map(t => t.name)).not.toContain('convert_pdf_to_text');
@@ -63,11 +64,11 @@ describe('SpondCore Independent Unit Tests', () => {
       expect(tool!.inputSchema.properties.maxResults.default).toBe(20);
     });
 
-    test('should mark every tool as read-only except accept_event/decline_event/mark_read', () => {
+    test('should mark every tool as read-only except accept_event/decline_event/mark_read/comment_on_event', () => {
       const tools = core.getToolDefinitions();
 
       for (const tool of tools) {
-        const isMutating = ['accept_event', 'decline_event', 'mark_read'].includes(tool.name);
+        const isMutating = ['accept_event', 'decline_event', 'mark_read', 'comment_on_event'].includes(tool.name);
         expect(tool.annotations?.readOnlyHint).toBe(!isMutating);
       }
     });

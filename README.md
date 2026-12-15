@@ -191,6 +191,7 @@ an adult. `needsResponse` is true only when `registrationStatus` is `open`
 ```sh
 spond-mcli upcoming --needs-response
 spond-mcli accept-event <eventId>              # memberId inferred when you manage one member in the group
+spond-mcli comment-event <eventId> "<text>"    # writes a comment on the event as you (everyone invited sees it)
 spond-mcli decline-event <eventId> <memberId>  # explicit, e.g. when two kids share the group
 ```
 

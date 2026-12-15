@@ -47,7 +47,7 @@ The project uses hexagonal architecture with clear separation:
 
 ## MCP Tools
 
-The server provides 21 tools:
+The server provides 22 tools:
 
 ### Search Tools
 - `search_all` - Search across everything at once: events, plain posts, polls, and payment requests. Results are tagged `kind: "event"|"post"`. Prefer this over the narrower search tools below unless you specifically only want one type.
@@ -59,6 +59,7 @@ The server provides 21 tools:
 - `get_upcoming_events` - Get future events
 - `search_events` - Search events by keyword
 - `get_events_by_group` - Get events from specific group by name
+- `comment_on_event` - Write a comment on an event as the logged-in user (`POST /core/v1/sponds/{id}/comments`, body `{text}`). Not idempotent. CLI: `spond-mcli comment-event <eventId> <text>`. Since 3.10.0
 - `accept_event` - Accept an event invitation. `memberId` is optional: omitted, the single member you are guardian for in the event's group is used; several candidates → error listing them
 - `decline_event` - Decline an event invitation (same optional `memberId`)
 

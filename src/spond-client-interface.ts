@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
+import { SpondComment, SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
 
 export interface ISpondClient {
   getEvents(params?: SpondEventsQueryParams): Promise<SpondEvent[]>;
@@ -15,6 +15,7 @@ export interface ISpondClient {
   getGroups(): Promise<SpondGroup[]>;
   
   sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void>;
+  addEventComment(eventId: string, text: string): Promise<SpondComment>;
   
   fetchAttachmentToFile(url: string, filePath: string, groupId: string): Promise<string>;
   getGroupFiles(groupId: string): Promise<any>;

@@ -315,7 +315,7 @@ function nameComments(comments: SpondComment[] | undefined, profiles: Map<string
     return {
       id: comment.id,
       fromProfileId: comment.fromProfileId,
-      fromName: profile?.name ?? null,
+      fromName: profile?.name.trim() || null,
       ...(profile?.guardianOf ? { guardianOf: profile.guardianOf } : {}),
       timestamp: comment.timestamp,
       text: comment.text

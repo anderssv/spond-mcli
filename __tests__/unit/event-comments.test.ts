@@ -85,6 +85,15 @@ describe('nameEventComments', () => {
     expect(nameEventComments(event)[0].fromName).toBe('Ola Lagleder');
   });
 
+  test('a guardian whose name Spond leaves blank has no name rather than a blank one', () => {
+    const event = eventWith({
+      members: [child('m1', 'Marius', [{ profileId: 'p-me', firstName: '', lastName: '' }])],
+      comments: [comment('c1', 'p-me', 'Jeg kan ta sekretariatet')]
+    });
+
+    expect(nameEventComments(event)[0]).toEqual(expect.objectContaining({ fromName: null, guardianOf: ['Marius'] }));
+  });
+
   test('a comment from a profile not in the event has no name', () => {
     const event = eventWith({ comments: [comment('c1', 'p-stranger', 'Hei')] });
 

@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, nameEventComments, namePostComments, postOwnerName, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
+import { SpondComment, SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, nameEventComments, namePostComments, postOwnerName, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
 import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
@@ -111,6 +111,7 @@ export interface ToolDefinition {
 
 const READ_ONLY: ToolAnnotations = { readOnlyHint: true };
 const IDEMPOTENT_MUTATION: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: true };
+const MUTATION: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false };
 
 export interface ResourceDefinition {
   uri: string;
@@ -584,6 +585,11 @@ export class SpondCore {
       title: chat.message?.text ?? '',
       groupName: chat.groupId ? groups.find(g => g.id === chat.groupId)?.name : undefined
     };
+  }
+
+  async commentOnEvent(eventId: string, text: string): Promise<SpondComment> {
+    if (!text.trim()) throw new CoreError(CoreErrorCode.InvalidParams, 'A comment cannot be empty');
+    return this.spondClient.addEventComment(eventId, text);
   }
 
   /**
@@ -1140,6 +1146,25 @@ export class SpondCore {
         }
       },
       {
+        name: 'comment_on_event',
+        description: 'Write a comment on a Spond event as the logged-in user. Everyone invited to the event sees it, so only post text the user asked for. Not idempotent: calling twice posts twice.',
+        annotations: MUTATION,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            eventId: {
+              type: 'string',
+              description: 'The unique ID of the event'
+            },
+            text: {
+              type: 'string',
+              description: 'The comment text'
+            }
+          },
+          required: ['eventId', 'text']
+        }
+      },
+      {
         name: 'accept_event',
         description: `Accept a Spond event. memberId is optional: when omitted, the single member you are guardian for in the event's group is used (error listing candidates if there are several — pick one from the event's "members" array). IMPORTANT: Check the event's registrationStatus first — ${REGISTRATION_STATUS_EXPLANATION}`,
         annotations: IDEMPOTENT_MUTATION,
@@ -1486,6 +1511,11 @@ export class SpondCore {
           };
         }
 
+        case 'comment_on_event': {
+          const { eventId, text } = params as { eventId: string; text: string };
+          requireParams(params, 'eventId', 'text');
+          return { data: await this.commentOnEvent(eventId, text), type: ToolCallResultType.Success };
+        }
         case 'accept_event': {
           const { eventId, memberId } = params as { eventId: string; memberId?: string };
           requireParams(params, 'eventId');

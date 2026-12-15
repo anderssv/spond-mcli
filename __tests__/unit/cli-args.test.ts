@@ -43,6 +43,12 @@ describe('CLI argument parsing', () => {
     });
   });
 
+  it('"comment-event <id> <text>" maps to commentOnEvent', () => {
+    const result = parseArgs(['comment-event', 'evt-123', 'Jeg kan ta sekretariatet']);
+
+    expect(result).toEqual({ command: 'commentOnEvent', eventId: 'evt-123', text: 'Jeg kan ta sekretariatet' });
+  });
+
   it('"event <id>" maps to getEventById with eventId', () => {
     const result = parseArgs(['event', 'evt-123']);
 

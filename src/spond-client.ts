@@ -2,7 +2,7 @@ import fetch from 'node-fetch';
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname, join } from 'path';
 import { ISpondClient } from './spond-client-interface.js';
-import type { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
+import type { SpondComment, SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, FileResource, SpondChat, SpondChatMessage } from './domain-types.js';
 import { getConverterCommand } from './domain-logic.js';
 import { convertFileToText } from './file-converter.js';
 
@@ -436,6 +436,18 @@ export class SpondClient implements ISpondClient {
     } catch (error) {
       throw new Error(`Failed to mark chat ${chatId} as read: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
+  }
+
+  async addEventComment(eventId: string, text: string): Promise<SpondComment> {
+    const response = await this.fetchFn(`${this.baseUrl}/core/v1/sponds/${eventId}/comments`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ text })
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to comment on event ${eventId}: HTTP ${response.status}: ${await response.text()}`);
+    }
+    return await response.json() as SpondComment;
   }
 
   async sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void> {

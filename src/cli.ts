@@ -137,6 +137,8 @@ async function executeCommand(core: SpondCore, cmd: ApiCommand): Promise<{ data:
       const memberId = await core.declineEvent(cmd.eventId, cmd.memberId);
       return { data: { message: `Event ${cmd.eventId} declined for member ${memberId}` } };
     }
+    case 'commentOnEvent':
+      return { data: await core.commentOnEvent(cmd.eventId, cmd.text) };
     case 'markRead': {
       const items = await core.markRead(cmd.id);
       return { data: { count: items.length, dryRun: false, items } };

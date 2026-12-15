@@ -18,6 +18,7 @@
 
 ## Completed
 
+- Comment on events (3.10.0): `comment-event <eventId> <text>` and MCP `comment_on_event` (non-idempotent write). `POST /core/v1/sponds/{id}/comments` with `{"text": ...}`, verified against the real API (2026-12-15). Empty text is refused. Your own comments come back with a blank name in the event payload, so `fromName` is `null` for them. Commenting on posts and replying to a comment (`children`) are not done: their endpoints are not verified.
 - Event comments with names (3.10.0): `event <id>` / `get_event_by_id` now fetch `?includeComments=true` and return `comments[]` with `fromName` and `guardianOf` on every comment and reply. Names come from the event payload itself (`owners[]`, `members[].profile`, `members[].guardians[].profile`), so no extra API call; `nameEventComments()` in `domain-logic.ts`. `post <id>` / `get_post_by_id` likewise add `ownerName` and the same named `comments[]`, resolved from the post's group via `getGroups()` (`namePostComments()`, `postOwnerName()`); `null` when the group or person is unknown. Post *lists* (`posts`, `search`) are unchanged.
 
 - Mark as read (3.9.0): `mark-read <itemId>` / `mark-read --all [--dry-run] [--exclude-group]... [--include-group]...` and MCP tool `mark_read`. Posts via `POST /core/v1/seen/posts`, chats via `PUT <chat url>/chats/<id>/<msgNum>/read`. See doc/sessions.md 2026-12-13.

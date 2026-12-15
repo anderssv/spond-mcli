@@ -1,7 +1,7 @@
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
 import { dirname } from 'path';
 import { ISpondClient } from './spond-client-interface.js';
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, SpondChatMessage } from './domain-types.js';
+import { SpondComment, SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, SpondChatMessage } from './domain-types.js';
 import { MOCK_EVENTS, MOCK_POSTS, MOCK_CHATS, getMockGroups } from './mock-data.js';
 
 export class SpondClientFake implements ISpondClient {
@@ -284,6 +284,20 @@ export class SpondClientFake implements ISpondClient {
     this.throwIfShouldFail();
     this.readChats.push({ chatId, msgNum });
     this.chats = this.chats.map(chat => chat.id === chatId ? { ...chat, unread: false } : chat);
+  }
+
+  async addEventComment(eventId: string, text: string): Promise<SpondComment> {
+    this.throwIfShouldFail();
+    const event = this.events.find(e => e.id === eventId);
+    if (!event) throw new Error(`Failed to comment on event ${eventId}: HTTP 404`);
+    const comment: SpondComment = {
+      id: `comment-${(event.comments?.length ?? 0) + 1}`,
+      fromProfileId: this.userProfileId ?? 'fake-user-profile-id',
+      timestamp: new Date().toISOString(),
+      text
+    };
+    event.comments = [...(event.comments ?? []), comment];
+    return comment;
   }
 
   async sendEventResponse(eventId: string, memberId: string, accepted: boolean): Promise<void> {
