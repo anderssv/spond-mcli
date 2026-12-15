@@ -120,7 +120,7 @@ export class SpondClient implements ISpondClient {
 
   async getEventById(eventId: string): Promise<SpondEvent | null> {
     try {
-      const url = `${this.baseUrl}/core/v1/sponds/${eventId}`;
+      const url = `${this.baseUrl}/core/v1/sponds/${eventId}?includeComments=true`;
       
       const response = await this.fetchFn(url, {
         method: 'GET',

@@ -1,4 +1,4 @@
-import type { SpondEvent, SpondGroup, SpondPost } from './domain-types.js';
+import type { SpondCommentReply, SpondEvent, SpondGroup, SpondPost } from './domain-types.js';
 
 export function matchesSearchTerm(post: SpondPost, searchTerm: string): boolean {
   const haystack = [
@@ -264,4 +264,58 @@ export function describeEventResponseError(rawError: string): string {
   }
 
   return `${rawError}. ${GENERIC_REGISTRATION_HINT}`;
+}
+export interface NamedComment {
+  id: string;
+  fromProfileId: string;
+  fromName: string | null;
+  guardianOf?: string[];
+  timestamp: string;
+  text: string;
+  replies?: NamedComment[];
+}
+
+interface Commenter {
+  name: string;
+  guardianOf?: string[];
+}
+
+function eventCommenters(event: SpondEvent): Map<string, Commenter> {
+  const commenters = new Map<string, Commenter>();
+  for (const owner of event.owners ?? []) {
+    commenters.set(owner.id, { name: `${owner.firstName} ${owner.lastName}` });
+  }
+  for (const member of event.recipients.group.members) {
+    if (member.profile?.id) {
+      commenters.set(member.profile.id, { name: `${member.firstName} ${member.lastName}` });
+    }
+    for (const guardian of member.guardians ?? []) {
+      if (!guardian.profile?.id) continue;
+      const known = commenters.get(guardian.profile.id);
+      commenters.set(guardian.profile.id, {
+        name: `${guardian.firstName} ${guardian.lastName}`,
+        guardianOf: [...(known?.guardianOf ?? []), member.firstName]
+      });
+    }
+  }
+  return commenters;
+}
+
+export function nameEventComments(event: SpondEvent): NamedComment[] {
+  const commenters = eventCommenters(event);
+  const name = (comment: SpondCommentReply): NamedComment => {
+    const commenter = commenters.get(comment.fromProfileId);
+    return {
+      id: comment.id,
+      fromProfileId: comment.fromProfileId,
+      fromName: commenter?.name ?? null,
+      ...(commenter?.guardianOf ? { guardianOf: commenter.guardianOf } : {}),
+      timestamp: comment.timestamp,
+      text: comment.text
+    };
+  };
+  return (event.comments ?? []).map(comment => ({
+    ...name(comment),
+    ...(comment.children?.length ? { replies: comment.children.map(name) } : {})
+  }));
 }

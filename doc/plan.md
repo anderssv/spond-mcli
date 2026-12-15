@@ -2,6 +2,7 @@
 
 ## Planned
 
+- Name the commenters on posts too (`post <id>`, `get_posts`): post payloads carry no members, so names would have to come from `getGroups()` (members and guardians of the post's group), like the chat-participant item below. Same `fromName`/`guardianOf` shape as event comments (3.10.0).
 - Chats under the web's "My children" tab (the children's own chats, seen as guardian) aren't covered by `chats`/`mark-read` yet. Not investigated whether `getChats` returns them or whether they need another endpoint.
 - Further context-saving ideas for remote MCP (more important there than stdio, since the payload crosses a network to potentially less context-rich clients). Items 1 and 2 are **Done** (see Completed section); 3-5 remain:
   3. Resource links (`type: "resource_link"`) instead of inline data for the biggest payloads — return a URI + short summary, materialize full content only if the agent explicitly reads it. Real payoff for remote MCP (a skippable round trip), but a bigger architectural change (needs a real resource store) and not all clients handle `resource_link` equally well.
@@ -17,6 +18,8 @@
 - HTTP interface for the MCP server (`spond-mcli mcp` is currently stdio-only). Add an HTTP transport so it can run remotely instead of only as a locally-spawned child process. Token passthrough via request header (e.g. `Authorization: Bearer <token>`) instead of `SPOND_TOKEN`/token file, since a remote server can't read the caller's local `~/.config/spond/token`. Intended user sequence: (1) `spond-mcli login` locally to obtain/save the token, (2) configure the MCP connection in the agent — the agent needs clear instructions on where that token goes (which config field, which header) when pointing it at the remote HTTP endpoint. **Done**: implemented (`src/http-server.ts`, `src/http-auth.ts`), Dockerfile added, deployed and verified end-to-end against a real deployment over HTTPS with token passthrough working. No server-side persistence needed (auth is stateless per-request via header).
 
 ## Completed
+
+- Event comments with names (3.10.0): `event <id>` / `get_event_by_id` now fetch `?includeComments=true` and return `comments[]` with `fromName` and `guardianOf` on every comment and reply. Names come from the event payload itself (`owners[]`, `members[].profile`, `members[].guardians[].profile`), so no extra API call; `nameEventComments()` in `domain-logic.ts`. Comments on posts are still raw `fromProfileId` (see Planned).
 
 - Mark as read (3.9.0): `mark-read <itemId>` / `mark-read --all [--dry-run] [--exclude-group]... [--include-group]...` and MCP tool `mark_read`. Posts via `POST /core/v1/seen/posts`, chats via `PUT <chat url>/chats/<id>/<msgNum>/read`. See doc/sessions.md 2026-12-13.
 

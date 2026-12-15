@@ -1,4 +1,4 @@
-import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
+import { SpondEvent, SpondEventsQueryParams, SpondPost, SpondPostsQueryParams, SpondGroup, SpondChat, AttendanceStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, resolveEventMembers, eventNeedsResponse, nameEventComments, aggregateAttendanceStatus, EventMember, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand, FileResource, FileSearchResult } from './domain-types.js';
 import { ISpondClient } from './spond-client-interface.js';
 import { convertFileToText } from './file-converter.js';
 import { createProcessWorkspaceDirSync, generateResourceId, resolveResourcePath } from './workspace-manager.js';
@@ -159,8 +159,9 @@ export class SpondCore {
   }
 
   async getEventById(eventId: string, includeMembers: boolean = false) {
-    const event = await this.spondClient.getEventById(eventId);
-    if (!event) return null;
+    const rawEvent = await this.spondClient.getEventById(eventId);
+    if (!rawEvent) return null;
+    const event = { ...rawEvent, comments: nameEventComments(rawEvent) };
 
     if (!includeMembers && event.recipients?.group?.members) {
       return {
@@ -714,7 +715,7 @@ export class SpondCore {
       },
       {
         name: 'get_event_by_id',
-        description: 'Get a specific Spond event by its ID',
+        description: 'Get a specific Spond event by its ID, with its comments. Each comment (and reply) carries fromName and, for a parent, guardianOf (the children in the group they are guardian for), resolved from the event\'s own members and owners; fromName is null for someone outside the event.',
         annotations: READ_ONLY,
         inputSchema: {
           type: 'object',

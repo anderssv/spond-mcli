@@ -1,4 +1,4 @@
-export { AttendanceStatus, RegistrationStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, MyMember, resolveEventMembers, eventNeedsResponse, aggregateAttendanceStatus, EventMember, extractAccessToken, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand } from './domain-logic.js';
+export { AttendanceStatus, RegistrationStatus, calculateRegistrationStatus, describeEventResponseError, REGISTRATION_STATUS_EXPLANATION, resolveMyMembers, MyMember, resolveEventMembers, eventNeedsResponse, nameEventComments, NamedComment, aggregateAttendanceStatus, EventMember, extractAccessToken, matchesSearchTerm, matchesFilename, isContentSearchable, getConverterCommand } from './domain-logic.js';
 
 export interface FileResource {
   id: string;
@@ -17,6 +17,18 @@ export interface FileSearchResult {
   url: string;
   groupId: string;
   groupName: string;
+}
+
+export interface SpondCommentReply {
+  id: string;
+  fromProfileId: string;
+  timestamp: string;
+  text: string;
+  reactions?: Record<string, Record<string, number>>;
+}
+
+export interface SpondComment extends SpondCommentReply {
+  children?: SpondCommentReply[];
 }
 
 export interface SpondEvent {
@@ -102,6 +114,7 @@ export interface SpondEvent {
     waitinglistIds: string[];
     unconfirmedIds: string[];
   };
+  comments?: SpondComment[];
 }
 
 export interface SpondGroup {
@@ -234,20 +247,7 @@ export interface SpondPost {
   seenCount?: number;
   muted: boolean;
   selectMemberPoll: boolean;
-  comments?: Array<{
-    id: string;
-    fromProfileId: string;
-    timestamp: string;
-    text: string;
-    children?: Array<{
-      id: string;
-      fromProfileId: string;
-      timestamp: string;
-      text: string;
-      reactions?: Record<string, Record<string, number>>;
-    }>;
-    reactions?: Record<string, Record<string, number>>;
-  }>;
+  comments?: SpondComment[];
 }
 
 export interface SpondChatMessage {

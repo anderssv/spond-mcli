@@ -55,7 +55,7 @@ The server provides 21 tools:
 
 ### Event Tools
 - `get_events` - Get events with filtering (includeComments, includeHidden, scheduled, order, max, timestamps, groupId)
-- `get_event_by_id` - Get specific event by ID
+- `get_event_by_id` - Get specific event by ID, with comments. Since 3.10.0 each comment and reply has `fromName` and, for a parent, `guardianOf` (children's first names), resolved from the event's members and owners (`null` when the commenter is outside the event)
 - `get_upcoming_events` - Get future events
 - `search_events` - Search events by keyword
 - `get_events_by_group` - Get events from specific group by name
